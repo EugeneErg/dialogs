@@ -1,0 +1,35 @@
+{
+  "name": "eugene-erg/dialogs",
+  "description": "Scripted dialogs with people in messengers: scenarios of typed steps, replies, a safe delivery of messages",
+  "type": "library",
+  "license": "MIT",
+  "require": {
+    "php": "^8.3",
+    "psr/clock": "^1.0"
+  },
+  "require-dev": {
+    "friendsofphp/php-cs-fixer": "^3.95",
+    "phpstan/phpstan": "^2.2",
+    "phpunit/phpunit": "^12.5"
+  },
+  "autoload": {
+    "psr-4": {
+      "EugeneErg\\Dialogs\\": "src/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "EugeneErg\\Dialogs\\Tests\\": "tests/"
+    }
+  },
+  "config": {
+    "sort-packages": true
+  },
+  "minimum-stability": "stable",
+  "scripts": {
+    "lint": "php-cs-fixer fix --dry-run --diff",
+    "lint:fix": "php-cs-fixer fix",
+    "analyse": "phpstan analyse --memory-limit=1G",
+    "test": "phpunit"
+  }
+}
