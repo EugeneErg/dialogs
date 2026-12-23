@@ -4,7 +4,11 @@ Scripted dialogs with people in messengers, for PHP 8.3+: an order, a survey, a 
 package remembers where everybody has stopped, handles replies to earlier questions, and loses no message. It knows
 nothing of any messenger, framework or database.
 
-> In development, no release yet.
+```shell
+composer require eugene-erg/dialogs
+```
+
+Until 1.0 a minor version may change what is public.
 
 ## A scenario
 
@@ -38,7 +42,8 @@ final readonly class PizzaScenario implements ScenarioInterface
 ```
 
 A step holds data, not a text: `ChannelInterface` makes a text and buttons out of it, its own for every messenger. The
-whole example is in [tests/Support/Pizza](tests/Support/Pizza).
+whole scenario is in [tests/Support/Pizza](tests/Support/Pizza); a bot that works, with a storage in SQLite and a
+channel for Telegram, is in [examples/telegram-sign-in](examples/telegram-sign-in).
 
 ## Running it
 
