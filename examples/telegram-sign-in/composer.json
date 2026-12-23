@@ -11,7 +11,7 @@
     "php": "^8.3",
     "ext-curl": "*",
     "ext-pdo_sqlite": "*",
-    "eugene-erg/auths": "^0.1",
+    "eugene-erg/auths": "^0.3",
     "eugene-erg/dialogs": "^0.2",
     "psr/clock": "^1.0"
   },

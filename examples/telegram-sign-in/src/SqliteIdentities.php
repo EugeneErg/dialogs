@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Example;
 
 use DateTimeImmutable;
+use EugeneErg\Auths\Identity\Identity;
 use EugeneErg\Auths\Identity\IdentityRepositoryInterface;
 use EugeneErg\Auths\ValueObjects\ChannelAddress;
 use EugeneErg\Auths\ValueObjects\ProviderType;
@@ -24,6 +25,21 @@ final readonly class SqliteIdentities implements IdentityRepositoryInterface
         );
 
         return $row === null ? null : new UserId($row->string('user_id'));
+    }
+
+    public function findByUser(UserId $userId): array
+    {
+        return array_map(
+            static fn (Row $row): Identity => new Identity(
+                new ProviderType($row->string('type')),
+                new ChannelAddress($row->string('address')),
+                $row->time('created_at'),
+            ),
+            $this->database->rows(
+                'SELECT * FROM identities WHERE user_id = :user ORDER BY created_at',
+                ['user' => $userId->value],
+            ),
+        );
     }
 
     public function claim(
