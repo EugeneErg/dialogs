@@ -12,6 +12,9 @@
     "phpstan/phpstan": "^2.2",
     "phpunit/phpunit": "^12.5"
   },
+  "suggest": {
+    "phpunit/phpunit": "To check your own storage with EugeneErg\\Dialogs\\Testing\\DialogStoragePromises"
+  },
   "autoload": {
     "psr-4": {
       "EugeneErg\\Dialogs\\": "src/"

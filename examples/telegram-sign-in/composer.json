@@ -4,7 +4,7 @@
   "type": "project",
   "license": "MIT",
   "repositories": [
-    {"type": "path", "url": "../..", "options": {"versions": {"eugene-erg/dialogs": "0.1.0"}}},
+    {"type": "path", "url": "../..", "options": {"versions": {"eugene-erg/dialogs": "0.2.0"}}},
     {"type": "vcs", "url": "https://github.com/EugeneErg/auths", "no-api": true}
   ],
   "require": {
@@ -12,7 +12,7 @@
     "ext-curl": "*",
     "ext-pdo_sqlite": "*",
     "eugene-erg/auths": "^0.1",
-    "eugene-erg/dialogs": "^0.1",
+    "eugene-erg/dialogs": "^0.2",
     "psr/clock": "^1.0"
   },
   "require-dev": {

@@ -82,6 +82,9 @@ $outbox->deliver();
 
 - **`DialogStorageInterface` is where correctness lives.** `atomically()` is a transaction with a lock of the chat; `(chat,
   message id)` is unique; `lease()` gives a message to one worker only.
+- **Check your storage.** It is easy to write almost right: `Testing\DialogStoragePromises` holds the tests of what both
+  interfaces of the storage promise for PHPUnit, use the trait in a test of your own. What two processes do at the same
+  moment it cannot check: try that by yourself.
 - **A message may be sent twice, but is never lost**: when the process dies between the sending and the mark of it.
 - **`start()` and `answer()` run in the transaction.** What they write to the same database is saved with the dialog. Do
   what cannot be undone after `receive()`, by the result.
