@@ -15,3 +15,23 @@ jobs:
       php-versions: '["8.3", "8.4", "8.5"]'
       extensions: mbstring
       min-php: '' # the whole matrix starts at the minimum already
+
+  # eugene-erg/auths and this package together, in processes that run at the same time
+  example:
+    name: Example, sign-in by Telegram
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/telegram-sign-in
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: curl, mbstring, pdo_sqlite
+          coverage: none
+
+      - run: composer install --no-interaction --no-progress
+
+      - run: composer check

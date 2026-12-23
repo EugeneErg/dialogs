@@ -1,0 +1,41 @@
+{
+  "name": "eugene-erg/dialogs-example-telegram-sign-in",
+  "description": "Sign-in on a site by a Telegram bot: eugene-erg/auths and eugene-erg/dialogs together",
+  "type": "project",
+  "license": "MIT",
+  "repositories": [
+    {"type": "path", "url": "../..", "options": {"versions": {"eugene-erg/dialogs": "0.1.0"}}},
+    {"type": "vcs", "url": "https://github.com/EugeneErg/auths", "no-api": true}
+  ],
+  "require": {
+    "php": "^8.3",
+    "ext-curl": "*",
+    "ext-pdo_sqlite": "*",
+    "eugene-erg/auths": "^0.1",
+    "eugene-erg/dialogs": "^0.1",
+    "psr/clock": "^1.0"
+  },
+  "require-dev": {
+    "phpstan/phpstan": "^2.2",
+    "phpunit/phpunit": "^12.5"
+  },
+  "autoload": {
+    "psr-4": {
+      "Example\\": "src/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "Example\\Tests\\": "tests/"
+    }
+  },
+  "config": {
+    "sort-packages": true
+  },
+  "scripts": {
+    "check": [
+      "phpstan analyse --memory-limit=1G --no-progress",
+      "phpunit"
+    ]
+  }
+}
