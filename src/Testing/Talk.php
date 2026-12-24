@@ -8,20 +8,25 @@ use BackedEnum;
 use DateInterval;
 use DateTimeImmutable;
 use EugeneErg\Dialogs\Attributes\RemindAfter;
+use EugeneErg\Dialogs\Chat;
 use EugeneErg\Dialogs\Contracts\ResultInterface;
 use EugeneErg\Dialogs\Contracts\StepInterface;
 use EugeneErg\Dialogs\Exceptions\UnknownNameException;
+use EugeneErg\Dialogs\Incoming;
 use EugeneErg\Dialogs\Input\Silence;
+use EugeneErg\Dialogs\Input\Text;
 use EugeneErg\Dialogs\Internal\Advance;
 use EugeneErg\Dialogs\Internal\Machine;
 use EugeneErg\Dialogs\Internal\State;
 use EugeneErg\Dialogs\Internal\States;
 use EugeneErg\Dialogs\Message\Message;
 use EugeneErg\Dialogs\Scenarios;
+use EugeneErg\Dialogs\Turn;
 use LogicException;
 use PHPUnit\Framework\Assert;
 use ReflectionClass;
 
+use function count;
 use function sprintf;
 
 /**
@@ -84,7 +89,7 @@ final class Talk
             throw new LogicException('The talk has started already.');
         }
 
-        return $this->take($this->machine->start($start));
+        return $this->take($this->machine->start($start, $this->turn()));
     }
 
     /**
@@ -102,7 +107,7 @@ final class Talk
                 : $option->enum === null && $option->value === $answer;
 
             if ($isPressed) {
-                return $this->take($this->machine->press($state, $option));
+                return $this->take($this->machine->press($state, $option, $this->turn([])));
             }
         }
 
@@ -115,7 +120,17 @@ final class Talk
 
     public function say(string $text): self
     {
-        return $this->take($this->machine->say($this->current(), $text));
+        return $this->send(new Text($text));
+    }
+
+    /**
+     * Sends a message of parts, such as those of the application.
+     */
+    public function send(object ...$parts): self
+    {
+        $parts = array_values($parts);
+
+        return $this->take($this->machine->receive($this->current(), $parts, $this->turn($parts)));
     }
 
     /**
@@ -125,7 +140,7 @@ final class Talk
     {
         $state = $this->current();
 
-        return $this->take($this->machine->send($state, $event) ?? throw new LogicException(
+        return $this->take($this->machine->send($state, $event, $this->turn()) ?? throw new LogicException(
             sprintf('%s does not wait for %s.', $state->step()::class, $event::class),
         ));
     }
@@ -148,12 +163,12 @@ final class Talk
             $this->now = $due;
             $number = ++$this->reminders;
             $askedAt = $this->askedAt;
-            $advance = $this->machine->send($state, new Silence($number))
+            $advance = $this->machine->send($state, new Silence($number), $this->turn())
                 ?? throw new LogicException('There is no method for Silence.');
             $this->take($advance);
 
             // the same question asked again does not start the count anew
-            if ($advance->state !== null && $advance->state->frames === $state->frames) {
+            if (!$advance->isMoveFrom($state)) {
                 $this->askedAt = $askedAt;
                 $this->reminders = $number;
             }
@@ -210,6 +225,22 @@ final class Talk
         Assert::assertStringContainsString($text, $last->text ?? '');
 
         return $this;
+    }
+
+    /**
+     * @param list<object>|null $parts of a message, when it is the person who moves the talk
+     */
+    private function turn(array|null $parts = null): Turn
+    {
+        $chat = new Chat('talk', '1');
+
+        return new Turn('talk', $chat, '1', $this->now, $parts === null ? null : new Incoming(
+            $chat,
+            (string) (count($this->messages) + 1),
+            '1',
+            $this->now,
+            $parts,
+        ));
     }
 
     private function take(Advance $advance): self

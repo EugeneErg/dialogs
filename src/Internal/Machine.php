@@ -10,11 +10,13 @@ use EugeneErg\Dialogs\Contracts\SubdialogInterface;
 use EugeneErg\Dialogs\Exceptions\DeadOptionException;
 use EugeneErg\Dialogs\Exceptions\TooManyScenariosException;
 use EugeneErg\Dialogs\Exceptions\UnknownNameException;
+use EugeneErg\Dialogs\Input\Text;
 use EugeneErg\Dialogs\Input\Unclear;
 use EugeneErg\Dialogs\Message\Option;
 use EugeneErg\Dialogs\Scenarios;
 use EugeneErg\Dialogs\Transition\Back;
 use EugeneErg\Dialogs\Transition\Repeat;
+use EugeneErg\Dialogs\Turn;
 use LogicException;
 
 use function array_slice;
@@ -36,28 +38,51 @@ final readonly class Machine
     {
     }
 
-    public function start(object $start): Advance
+    public function start(object $start, Turn $turn): Advance
     {
-        return $this->go([], $start);
+        return $this->go([], $start, $turn);
     }
 
-    public function press(State $state, Option $option): Advance
+    /**
+     * @param Option $option as the person has seen it; the scenario could change since then
+     */
+    public function press(State $state, Option $option, Turn $turn): Advance
     {
-        return $this->call($state, Answers::typeOf($option), Answers::fromOption($option));
-    }
-
-    public function say(State $state, string $text): Advance
-    {
-        $inputs = $this->inputs($state);
-        $answer = Answers::fromText($text, $inputs, $state->step()->message()->options);
-
-        if ($answer !== null) {
-            return $this->call($state, ...$answer);
+        foreach ($state->step()->message()->options as $known) {
+            if ($known->value === $option->value && $known->label === $option->label) {
+                return $this->call($state, Answers::typeOf($known), Answers::fromOption($known), $turn);
+            }
         }
 
-        return in_array(Unclear::class, $inputs, true)
-            ? $this->call($state, Unclear::class, new Unclear($text))
-            : $this->go($state->frames, new Repeat());
+        return $this->unclear($state, $option->label, $turn);
+    }
+
+    /**
+     * @param list<object> $parts of a message: the first that the step waits for, else the text
+     */
+    public function receive(State $state, array $parts, Turn $turn): Advance
+    {
+        $text = '';
+
+        foreach ($parts as $part) {
+            if ($part instanceof Text) {
+                $text = $part->value;
+
+                continue;
+            }
+
+            $advance = $this->send($state, $part, $turn);
+
+            if ($advance !== null) {
+                return $advance;
+            }
+        }
+
+        $answer = Answers::fromText($text, $this->inputs($state), $state->step()->message()->options);
+
+        return $answer === null
+            ? $this->unclear($state, $text, $turn)
+            : $this->call($state, $answer[0], $answer[1], $turn);
     }
 
     /**
@@ -65,17 +90,17 @@ final readonly class Machine
      *
      * @return Advance|null null when the current step does not wait for it
      */
-    public function send(State $state, object $input): Advance|null
+    public function send(State $state, object $input, Turn $turn): Advance|null
     {
         $inputs = $this->inputs($state);
 
         if (in_array($input::class, $inputs, true)) {
-            return $this->call($state, $input::class, $input);
+            return $this->call($state, $input::class, $input, $turn);
         }
 
         foreach ($inputs as $type) {
             if ($input instanceof $type) {
-                return $this->call($state, $type, $input);
+                return $this->call($state, $type, $input, $turn);
             }
         }
 
@@ -90,15 +115,22 @@ final readonly class Machine
         return $this->blueprint($state->top()->scenario)->inputs($state->step()::class);
     }
 
-    private function call(State $state, string $type, mixed $input): Advance
+    private function unclear(State $state, string $text, Turn $turn): Advance
     {
-        return $this->go($state->frames, $this->answer($state->top(), $type, $input));
+        return in_array(Unclear::class, $this->inputs($state), true)
+            ? $this->call($state, Unclear::class, new Unclear($text), $turn)
+            : $this->go($state->frames, new Repeat(), $turn);
+    }
+
+    private function call(State $state, string $type, mixed $input, Turn $turn): Advance
+    {
+        return $this->go($state->frames, $this->answer($state->top(), $type, $input, $turn), $turn);
     }
 
     /**
      * @param list<Frame> $frames
      */
-    private function go(array $frames, object $next): Advance
+    private function go(array $frames, object $next, Turn $turn): Advance
     {
         $note = '';
         $path = [];
@@ -116,7 +148,7 @@ final readonly class Machine
                     ? $step->start()
                     : throw new LogicException('There is nothing to repeat at the start.');
                 $frames[] = $this->enter($next, $path);
-                $next = $this->begin($next);
+                $next = $this->begin($next, $turn);
             } elseif ($next instanceof Back) {
                 $back = $this->last($frames)->back();
 
@@ -133,13 +165,13 @@ final readonly class Machine
                     return new Advance($next->message(), null, $next);
                 }
 
-                $next = $this->answer($this->last($frames), $next::class, $next);
+                $next = $this->answer($this->last($frames), $next::class, $next, $turn);
             } elseif ($next instanceof StepInterface || $next instanceof SubdialogInterface) {
                 $frames = $this->replace($frames, $this->last($frames)->to($next));
                 $next = new Repeat();
             } else {
                 $frames = $this->replace($frames, $this->enter($next, $path));
-                $next = $this->begin($next);
+                $next = $this->begin($next, $turn);
             }
         }
     }
@@ -176,23 +208,25 @@ final readonly class Machine
         return new Frame($this->scenarioOf($start));
     }
 
-    private function begin(object $start): object
+    private function begin(object $start, Turn $turn): object
     {
         $scenario = $this->scenarioOf($start);
 
-        return $this->invoke($scenario, $this->blueprint($scenario)->startMethod, $start);
+        return $this->invoke($scenario, $this->blueprint($scenario)->startMethod, $start, $turn);
     }
 
-    private function answer(Frame $frame, string $type, mixed $input): object
+    private function answer(Frame $frame, string $type, mixed $input, Turn $turn): object
     {
         $step = $frame->step ?? throw new LogicException('The scenario has not started.');
         $method = $this->blueprint($frame->scenario)->methods[$step::class][$type]
             ?? throw new LogicException($frame->scenario . ' has no method for ' . $type . ' at ' . $step::class . '.');
 
-        return $this->invoke($frame->scenario, $method, $step, $input);
+        return $this->invoke($frame->scenario, $method, $step, $input, $turn);
     }
 
     /**
+     * The turn is always given: PHP drops an argument that a method does not take.
+     *
      * @param class-string $scenario
      */
     private function invoke(string $scenario, string $method, mixed ...$arguments): object

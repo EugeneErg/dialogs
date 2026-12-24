@@ -80,6 +80,24 @@ final readonly class States
         return $result instanceof ResultInterface ? $result : throw new DataException('The stored result is broken.');
     }
 
+    /**
+     * Of a step or a result.
+     */
+    public function nameOf(ResultInterface|StepInterface $object): string
+    {
+        return $this->nameIn($object, $object instanceof StepInterface ? $this->catalog->steps : $this->catalog->results);
+    }
+
+    /**
+     * The name of the scenario that begins so.
+     */
+    public function scenarioOf(object $start): string
+    {
+        $class = $this->catalog->starts[$start::class] ?? throw new UnknownNameException('start', $start::class);
+
+        return $this->catalog->blueprints[$class]->name;
+    }
+
     private function makeStep(mixed $step): StepInterface|SubdialogInterface
     {
         $object = $this->makeNamed($step, 'step', $this->catalog->steps);
@@ -96,11 +114,17 @@ final readonly class States
      */
     private function dumpNamed(object $object, array $names): array
     {
+        return ['name' => $this->nameIn($object, $names), 'data' => (object) Records::dump($object)];
+    }
+
+    /**
+     * @param array<string, class-string> $names
+     */
+    private function nameIn(object $object, array $names): string
+    {
         $name = array_search($object::class, $names, true);
 
-        return $name === false
-            ? throw new UnknownNameException('name for', $object::class)
-            : ['name' => (string) $name, 'data' => (object) Records::dump($object)];
+        return $name === false ? throw new UnknownNameException('name for', $object::class) : (string) $name;
     }
 
     /**

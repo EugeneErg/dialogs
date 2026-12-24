@@ -1,0 +1,64 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Dialogs\Contracts;
+
+use DateTimeImmutable;
+use EugeneErg\Dialogs\Chat;
+use EugeneErg\Dialogs\Storage\DialogRecord;
+use EugeneErg\Dialogs\Storage\MessageRecord;
+
+/**
+ * Where dialogs live. Check an implementation by Testing\StoragePromises.
+ */
+interface StorageInterface
+{
+    /**
+     * Runs $work in a transaction that holds a lock of the chat: events of one chat are handled one after another. All
+     * is rolled back when $work throws. When the database gives up because of a conflict, it is for the storage to try
+     * again: an exception that comes out counts as a failure of the event.
+     *
+     * @template T
+     *
+     * @param callable(): T $work
+     *
+     * @return T
+     */
+    public function atomically(Chat $chat, callable $work): mixed;
+
+    /**
+     * Remembers an event of the chat. Called inside atomically().
+     *
+     * @return bool false when it is remembered already
+     */
+    public function remember(Chat $chat, string $eventId, DateTimeImmutable $now): bool;
+
+    /**
+     * Counts a failure of an event. Called outside atomically(): the count must outlive the rollback.
+     *
+     * @return int how many times the event has failed, with this one
+     */
+    public function countFailure(Chat $chat, string $eventId, DateTimeImmutable $now): int;
+
+    public function findDialog(string $id): DialogRecord|null;
+
+    /**
+     * Dialogs of the chat that are not over, the last saved first.
+     *
+     * @return list<DialogRecord>
+     */
+    public function findActive(Chat $chat): array;
+
+    /**
+     * Adds a dialog or replaces the one with its id.
+     */
+    public function saveDialog(DialogRecord $dialog): void;
+
+    public function findMessage(string $id): MessageRecord|null;
+
+    /**
+     * Adds what is said to a person.
+     */
+    public function addMessage(MessageRecord $message): void;
+}
