@@ -1,0 +1,6 @@
+{
+  "require": {
+    "chatflowphp/core": "2.1.0",
+    "chatflowphp/telegram": "2.2.0"
+  }
+}

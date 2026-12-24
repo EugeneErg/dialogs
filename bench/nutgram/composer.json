@@ -1,0 +1,6 @@
+{
+  "require": {
+    "nutgram/nutgram": "5.0.7",
+    "symfony/cache": "^8.2"
+  }
+}
