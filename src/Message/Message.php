@@ -8,7 +8,6 @@ use EugeneErg\Dialogs\Attributes\Items;
 use EugeneErg\Dialogs\Contracts\LabelInterface;
 use InvalidArgumentException;
 
-use function is_string;
 use function sprintf;
 
 /**
@@ -43,6 +42,11 @@ final readonly class Message
         $labels = [];
 
         foreach ($options as $option) {
+            // two phrases with one key may differ in what is put into them
+            if ($option->phrase !== null) {
+                continue;
+            }
+
             $label = mb_strtolower(trim($option->label));
 
             if (isset($labels[$label])) {
@@ -54,27 +58,27 @@ final readonly class Message
     }
 
     /**
-     * Text('Your order: ', Span::bold('Margherita'), ', 40 cm').
+     * Text('Your order: ', Span::bold('Margherita'), ', 40 cm'), or a Phrase in the language of the person.
      */
-    public static function text(Span|string ...$text): self
+    public static function text(Phrase|Span|string ...$text): self
     {
         return new self(self::spans($text));
     }
 
     /**
-     * @param array<Span|string> $text
+     * @param array<Phrase|Span|string> $text
      *
      * @return list<Span>
      */
     private static function spans(array $text): array
     {
-        return array_values(array_map(static fn (Span|string $span): Span => is_string($span) ? new Span($span) : $span, $text));
+        return array_values(array_map(static fn (Phrase|Span|string $span): Span => $span instanceof Span ? $span : Span::of($span), $text));
     }
 
     /**
      * Adds a text after an empty line.
      */
-    public function paragraph(Span|string ...$text): self
+    public function paragraph(Phrase|Span|string ...$text): self
     {
         return $this->with(['spans' => [...$this->spans, new Span("\n\n"), ...self::spans($text)]]);
     }
@@ -87,9 +91,9 @@ final readonly class Message
         return $this->with(['options' => [...$this->options, ...array_map(Option::from(...), array_values($answers))]]);
     }
 
-    public function link(string $label, string $url): self
+    public function link(Phrase|string $label, string $url): self
     {
-        return $this->with(['links' => [...$this->links, new Link($label, $url)]]);
+        return $this->with(['links' => [...$this->links, Link::of($label, $url)]]);
     }
 
     public function attach(Attachment ...$attachments): self
@@ -113,13 +117,13 @@ final readonly class Message
     /**
      * The same message with a remark before it.
      */
-    public function withNote(string $note): self
+    public function withNote(Phrase|string $note): self
     {
-        return $note === '' ? $this : $this->with(['spans' => [new Span($note . "\n\n"), ...$this->spans]]);
+        return $note === '' ? $this : $this->with(['spans' => [Span::of($note), new Span("\n\n"), ...$this->spans]]);
     }
 
     /**
-     * The text without its look.
+     * The text without its look. In a message that is not translated yet, the keys instead of phrases.
      */
     public function plain(): string
     {

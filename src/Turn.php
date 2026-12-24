@@ -18,6 +18,7 @@ final readonly class Turn
      * @param string|null $user of the application, when he is known
      * @param string|null $understood what an interpreter has made of the text, when the answer is a guess. An important
      *                                step may ask again: "40 cm, right?"
+     * @param string|null $language of the person, as the messenger has told it: "ru", "pt-BR"
      */
     public function __construct(
         public string $dialogId,
@@ -27,6 +28,7 @@ final readonly class Turn
         public Incoming|null $message = null,
         public string|null $user = null,
         public string|null $understood = null,
+        public string|null $language = null,
     ) {
     }
 }

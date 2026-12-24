@@ -22,6 +22,7 @@ final readonly class Incoming
      * @param string|null $messageId of the message, to quote it; a press of a button has none
      * @param string|null $replyTo the id of our message the person replies to
      * @param string|null $invitation the code of a link made by Engine::invite()
+     * @param string|null $language of the person, when the messenger tells it: "ru", "pt-BR"
      */
     public function __construct(
         public Chat $chat,
@@ -33,6 +34,7 @@ final readonly class Incoming
         public string|null $messageId = null,
         public string|null $replyTo = null,
         public string|null $invitation = null,
+        public string|null $language = null,
     ) {
     }
 
@@ -50,6 +52,7 @@ final readonly class Incoming
             $this->button,
             $this->messageId,
             $this->replyTo,
+            language: $this->language,
         );
     }
 

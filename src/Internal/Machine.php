@@ -10,6 +10,7 @@ use EugeneErg\Dialogs\CloseReason;
 use EugeneErg\Dialogs\Contracts\ResultInterface;
 use EugeneErg\Dialogs\Contracts\StepInterface;
 use EugeneErg\Dialogs\Contracts\SubdialogInterface;
+use EugeneErg\Dialogs\Contracts\TextsInterface;
 use EugeneErg\Dialogs\Exceptions\DeadOptionException;
 use EugeneErg\Dialogs\Exceptions\TooManyScenariosException;
 use EugeneErg\Dialogs\Exceptions\UnknownNameException;
@@ -18,6 +19,7 @@ use EugeneErg\Dialogs\Input\Text;
 use EugeneErg\Dialogs\Input\Unclear;
 use EugeneErg\Dialogs\Input\Unfinished;
 use EugeneErg\Dialogs\Message\Option;
+use EugeneErg\Dialogs\Message\Phrase;
 use EugeneErg\Dialogs\Question;
 use EugeneErg\Dialogs\Scenarios;
 use EugeneErg\Dialogs\Transition\Back;
@@ -42,8 +44,26 @@ final readonly class Machine
 {
     private const int MAX_SCENARIOS = 10;
 
-    public function __construct(private Scenarios $scenarios)
+    private Translator $translator;
+
+    public function __construct(private Scenarios $scenarios, TextsInterface|null $texts)
     {
+        $this->translator = new Translator($texts);
+    }
+
+    /**
+     * The answers of a step as the person sees them.
+     *
+     * @return list<Option>
+     */
+    public function options(StepInterface $step, Turn $turn): array
+    {
+        return $this->translator->options($step->message(), $turn);
+    }
+
+    public function findSeen(Option $option, StepInterface $step, Turn $turn): Option|null
+    {
+        return Answers::findSeen($option, $step->message()->options, $this->options($step, $turn));
     }
 
     public function start(object $start, Turn $turn): Advance
@@ -56,13 +76,11 @@ final readonly class Machine
      */
     public function press(State $state, Option $option, Turn $turn): Advance
     {
-        foreach ($state->step()->message()->options as $known) {
-            if ($known->value === $option->value && $known->label === $option->label) {
-                return $this->call($state, Answers::typeOf($known), Answers::fromOption($known), $turn);
-            }
-        }
+        $known = $this->findSeen($option, $state->step(), $turn);
 
-        return $this->unclear($state, $option->label, $turn);
+        return $known === null
+            ? $this->unclear($state, $option->label, $turn)
+            : $this->call($state, Answers::typeOf($known), Answers::fromOption($known), $turn);
     }
 
     /**
@@ -72,7 +90,7 @@ final readonly class Machine
      *
      * @return Question|null null when the message is an answer by itself, or the step wants no guesses
      */
-    public function unclearQuestion(State $state, array $parts, string $text): Question|null
+    public function unclearQuestion(State $state, array $parts, string $text, Turn $turn): Question|null
     {
         $step = $state->step();
         $inputs = $this->inputs($state);
@@ -89,21 +107,21 @@ final readonly class Machine
             }
         }
 
-        return Answers::fromText($text, $inputs, $step->message()->options) === null ? $this->question($state) : null;
+        return Answers::fromText($text, $inputs, $this->options($step, $turn)) === null ? $this->question($state, $turn) : null;
     }
 
-    public function isAnswer(State $state, string $text): bool
+    public function isAnswer(State $state, string $text, Turn $turn): bool
     {
-        return Answers::fromText($text, $this->inputs($state), $state->step()->message()->options) !== null;
+        return Answers::fromText($text, $this->inputs($state), $this->options($state->step(), $turn)) !== null;
     }
 
     /**
      * @return Question|null null when nothing written can be an answer
      */
-    public function question(State $state): Question|null
+    public function question(State $state, Turn $turn): Question|null
     {
         $step = $state->step();
-        $message = $step->message();
+        $message = $this->translator->message($step->message(), $turn);
         $schema = Schemas::of($this->inputs($state), $message->options);
 
         return $schema === null ? null : new Question(
@@ -139,7 +157,7 @@ final readonly class Machine
             }
         }
 
-        $answer = Answers::fromText($text, $this->inputs($state), $state->step()->message()->options);
+        $answer = Answers::fromText($text, $this->inputs($state), $this->options($state->step(), $turn));
 
         return $answer === null
             ? $this->unclear($state, $text, $turn)
@@ -247,7 +265,7 @@ final readonly class Machine
                 $step = $this->last($frames)->step;
 
                 if ($step instanceof StepInterface) {
-                    return $this->ask($frames, $step, $note, $through);
+                    return $this->ask($frames, $step, $note, $through, $turn);
                 }
 
                 $next = $step instanceof SubdialogInterface
@@ -270,13 +288,16 @@ final readonly class Machine
                 array_pop($frames);
 
                 if ($frames === []) {
-                    $option = $next->message()->options[0] ?? null;
+                    $message = $next->message();
+                    $option = $message->options[0] ?? null;
 
                     if ($option !== null) {
                         throw new DeadOptionException($next::class, $option->label, 'an answer to the last words');
                     }
 
-                    return new Advance($next->message(), null, $next, CloseReason::Finished, through: $through);
+                    $said = $message === null ? null : $this->translator->message($message, $turn);
+
+                    return new Advance($said, null, $next, CloseReason::Finished, through: $through);
                 }
 
                 $next = $this->answer($this->last($frames), $next::class, $next, $turn);
@@ -294,7 +315,7 @@ final readonly class Machine
      * @param list<Frame> $frames
      * @param list<class-string> $through
      */
-    private function ask(array $frames, StepInterface $step, string $note, array $through): Advance
+    private function ask(array $frames, StepInterface $step, Phrase|string $note, array $through, Turn $turn): Advance
     {
         $message = $step->message();
         $state = $frames === [] ? throw new LogicException('The dialog has not started.') : new State($frames);
@@ -306,7 +327,7 @@ final readonly class Machine
             }
         }
 
-        return new Advance($message->withNote($note), $state, through: $through);
+        return new Advance($this->translator->message($message->withNote($note), $turn), $state, through: $through);
     }
 
     /**

@@ -13,6 +13,7 @@ use EugeneErg\Dialogs\Contracts\ListenerInterface;
 use EugeneErg\Dialogs\Contracts\RouterInterface;
 use EugeneErg\Dialogs\Contracts\StepInterface;
 use EugeneErg\Dialogs\Contracts\StorageInterface;
+use EugeneErg\Dialogs\Contracts\TextsInterface;
 use EugeneErg\Dialogs\Contracts\UsersInterface;
 use EugeneErg\Dialogs\Input\Silence;
 use EugeneErg\Dialogs\Input\Stale;
@@ -65,6 +66,7 @@ final readonly class Engine
      * @param UsersInterface|null $users without it a dialog knows only the user given to start()
      * @param InterpreterInterface|null $interpreter without it only exact answers are taken
      * @param JournalInterface|null $journal without it nobody keeps the talk
+     * @param TextsInterface|null $texts without it messages may hold no Phrase
      * @param DateInterval $idle after this time without an answer a dialog no longer takes texts of the chat: a "hello"
      *                           next month is not an answer to a forgotten question. Its buttons still work
      * @param int $attempts how many times an event may fail before it is put aside
@@ -78,10 +80,11 @@ final readonly class Engine
         ListenerInterface|null $listener = null,
         private InterpreterInterface|null $interpreter = null,
         private JournalInterface|null $journal = null,
+        TextsInterface|null $texts = null,
         private DateInterval $idle = new DateInterval('P1D'),
         private int $attempts = 3,
     ) {
-        $this->machine = new Machine($scenarios);
+        $this->machine = new Machine($scenarios, $texts);
         $this->states = new States($scenarios->catalog);
         $this->keeper = new Keeper($storage, $clock, $this->machine, $this->states, $listener, $journal);
     }
@@ -91,12 +94,18 @@ final readonly class Engine
      *
      * @param string|null $person who may answer; null lets anybody in the chat
      * @param string|null $user of the application, when it knows whom it writes to
+     * @param string|null $language for Turn::$language, until the messenger tells it
      */
-    public function start(Chat $chat, object $start, string|null $person = null, string|null $user = null): Outcome
-    {
+    public function start(
+        Chat $chat,
+        object $start,
+        string|null $person = null,
+        string|null $user = null,
+        string|null $language = null,
+    ): Outcome {
         return $this->storage->atomically(
             $chat,
-            fn (): Outcome => $this->begin($chat, $start, $person, $user, null, null),
+            fn (): Outcome => $this->begin($chat, $start, $person, $user, $language, null, null),
         );
     }
 
@@ -209,7 +218,7 @@ final readonly class Engine
             }
 
             $state = $this->states->make($dialog->state);
-            $advance = $this->machine->send($state, $event, new Turn($dialog->id, $chat, $dialog->person, $now, user: $dialog->user));
+            $advance = $this->machine->send($state, $event, $this->turnOf($dialog));
 
             return $advance === null
                 ? new Outcome(OutcomeStatus::Ignored, $dialogId)
@@ -267,7 +276,7 @@ final readonly class Engine
 
             $count = $dialog->undelivered + 1;
             $state = $this->states->make($dialog->state);
-            $turn = new Turn($dialog->id, $dialog->chat, $dialog->person, $this->clock->now(), user: $dialog->user);
+            $turn = $this->turnOf($dialog);
             $advance = $count > self::UNDELIVERED
                 ? null
                 : $this->machine->send($state, new Undelivered($reason, $count), $turn);
@@ -393,6 +402,7 @@ final readonly class Engine
             $open->start,
             $message->person,
             $this->users?->userOf($message->chat, $message->person),
+            $message->language,
             $message,
             $current !== null && $this->isRemembered($current, $message) ? $current->id : null,
         );
@@ -417,12 +427,13 @@ final readonly class Engine
         object $start,
         string|null $person,
         string|null $user,
+        string|null $language,
         Incoming|null $message,
         string|null $waiting,
     ): Outcome {
         $now = $this->clock->now();
         $id = bin2hex(random_bytes(16));
-        $advance = $this->machine->start($start, new Turn($id, $chat, $person, $now, $message, $user));
+        $advance = $this->machine->start($start, new Turn($id, $chat, $person, $now, $message, $user, language: $language));
 
         return $this->keeper->save(
             new DialogRecord(
@@ -437,6 +448,7 @@ final readonly class Engine
                 $now,
                 user: $user,
                 waiting: $waiting,
+                language: $language,
             ),
             $advance,
             null,
@@ -469,7 +481,7 @@ final readonly class Engine
         }
 
         if ($question->number !== $dialog->number) {
-            return $this->answerPassed($dialog, $dialog->state, $question, $message, $option->label);
+            return $this->answerPassed($dialog, $dialog->state, $question, $message, $option);
         }
 
         $state = $this->states->make($dialog->state);
@@ -503,7 +515,7 @@ final readonly class Engine
             if ($dialog->state !== null) {
                 return $question->number === $dialog->number
                     ? $this->answer($dialog, $dialog->state, $message, $guess)
-                    : $this->answerPassed($dialog, $dialog->state, $question, $message, $message->text());
+                    : $this->answerPassed($dialog, $dialog->state, $question, $message, null);
             }
         }
 
@@ -555,6 +567,7 @@ final readonly class Engine
             $open->start,
             $message->person,
             $this->users?->userOf($message->chat, $message->person),
+            $message->language,
             $message,
             $dialog->id,
         );
@@ -566,7 +579,7 @@ final readonly class Engine
         $text = $message->text() ?? '';
         $question = $this->interpreter === null
             ? null
-            : $this->machine->unclearQuestion($state, $message->parts, $text);
+            : $this->machine->unclearQuestion($state, $message->parts, $text, $this->turn($dialog, $message));
 
         if ($question !== null && $guess === null) {
             throw new UnclearException($dialog->id, $dialog->number, $question);
@@ -576,13 +589,14 @@ final readonly class Engine
 
         // while the interpreter was thinking, another question could be asked
         $understood = $question !== null && $guess->isFor($dialog->id, $dialog->number) === true
-            && $this->machine->isAnswer($state, $guess->answer ?? '') ? $guess->answer : null;
+            && $this->machine->isAnswer($state, $guess->answer ?? '', $this->turn($dialog, $message)) ? $guess->answer : null;
+        $turn = $this->turn($dialog, $message, $understood);
         $advance = $this->machine->receive(
             $state,
             $understood === null ? $message->parts : [new Text($understood)],
-            $this->turn($dialog, $message, $understood),
+            $turn,
         );
-        $option = Answers::findOption(trim($understood ?? $text), $state->step()->message()->options);
+        $option = Answers::findOption(trim($understood ?? $text), $this->machine->options($state->step(), $turn));
 
         return $this->take($dialog, $advance, $state, $message, $option);
     }
@@ -590,26 +604,32 @@ final readonly class Engine
     /**
      * The scenario decides whether one may go back.
      *
-     * @param string|null $text written, or the label of the button
+     * @param Option|null $pressed as the person has seen it, when it was a button
      */
     private function answerPassed(
         DialogRecord $dialog,
         string $json,
         MessageRecord $question,
         Incoming $message,
-        string|null $text,
+        Option|null $pressed,
     ): Outcome {
         $state = $this->states->make($json);
-        $this->journalAnswer($dialog, $question->name, $message, $message->button === null ? null : $text);
+        $this->journalAnswer($dialog, $question->name, $message, $pressed?->label);
         $step = $this->states->makeQuestion($question->source);
 
         if ($step === null) {
             return new Outcome(OutcomeStatus::Stale, $dialog->id);
         }
 
-        $option = $text === null ? null : Answers::findOption(trim($text), $step->message()->options);
+        $turn = $this->turn($dialog, $message);
+        $text = $pressed->label ?? $message->text();
+        $option = match (true) {
+            $pressed !== null => $this->machine->findSeen($pressed, $step, $turn),
+            $text !== null => Answers::findOption(trim($text), $this->machine->options($step, $turn)),
+            default => null,
+        };
         $answer = $option === null ? $text : Answers::fromOption($option);
-        $advance = $this->machine->send($state, new Stale($step, $answer), $this->turn($dialog, $message));
+        $advance = $this->machine->send($state, new Stale($step, $answer), $turn);
 
         return $advance === null
             ? new Outcome(OutcomeStatus::Stale, $dialog->id)
@@ -637,7 +657,7 @@ final readonly class Engine
             $advance = $time === null || $time > $now ? null : $this->machine->send(
                 $state,
                 new Silence($dialog->reminders + 1),
-                new Turn($dialog->id, $dialog->chat, $dialog->person, $now, user: $dialog->user),
+                $this->turnOf($dialog),
             );
 
             if ($advance === null) {
@@ -700,7 +720,7 @@ final readonly class Engine
     {
         $user = $dialog->person === null ? $dialog->user : $this->userOf($dialog, $message);
 
-        return $user === $dialog->user ? $dialog : $dialog->ofUser($user);
+        return $dialog->of($user, $this->languageOf($dialog, $message));
     }
 
     private function isRemembered(DialogRecord $dialog, Incoming $message): bool
@@ -726,6 +746,30 @@ final readonly class Engine
             $message,
             $this->userOf($dialog, $message),
             $understood,
+            $this->languageOf($dialog, $message),
         );
+    }
+
+    /**
+     * When it is not a person who moves the dialog.
+     */
+    private function turnOf(DialogRecord $dialog): Turn
+    {
+        return new Turn(
+            $dialog->id,
+            $dialog->chat,
+            $dialog->person,
+            $this->clock->now(),
+            user: $dialog->user,
+            language: $dialog->language,
+        );
+    }
+
+    /**
+     * A dialog of a whole group keeps the language it has begun with, whoever answers.
+     */
+    private function languageOf(DialogRecord $dialog, Incoming $message): string|null
+    {
+        return $dialog->person === null ? $dialog->language : $message->language ?? $dialog->language;
     }
 }

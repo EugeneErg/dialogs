@@ -15,6 +15,7 @@ use EugeneErg\Dialogs\CloseReason;
 use EugeneErg\Dialogs\Contracts\ParsedInterface;
 use EugeneErg\Dialogs\Contracts\ResultInterface;
 use EugeneErg\Dialogs\Contracts\StepInterface;
+use EugeneErg\Dialogs\Contracts\TextsInterface;
 use EugeneErg\Dialogs\Exceptions\UnknownNameException;
 use EugeneErg\Dialogs\Incoming;
 use EugeneErg\Dialogs\Input\Choice;
@@ -63,9 +64,11 @@ final class Explorer
 
     private int $most = 2000;
 
+    private string|null $language = null;
+
     private function __construct(
         private readonly Scenarios $scenarios,
-        private readonly Machine $machine,
+        private Machine $machine,
         private readonly States $states,
     ) {
     }
@@ -83,7 +86,7 @@ final class Explorer
             static fn (string $class): object => $byClass[$class] ?? throw new UnknownNameException('scenario', $class),
         );
 
-        return new self($all, new Machine($all), new States($all->catalog));
+        return new self($all, new Machine($all, new Keys()), new States($all->catalog));
     }
 
     /**
@@ -127,6 +130,20 @@ final class Explorer
     public function answers(string $step, object|string ...$answers): self
     {
         $this->answers[$step] = [...$this->answers[$step] ?? [], ...array_values($answers)];
+
+        return $this;
+    }
+
+    /**
+     * Real texts, instead of the keys. Let them throw on a key they do not know: every phrase is said here, and those that
+     * are forgotten will be among the failures. Explore each language by itself.
+     *
+     * @param string|null $language of the person
+     */
+    public function texts(TextsInterface $texts, string|null $language = null): self
+    {
+        $this->machine = new Machine($this->scenarios, $texts);
+        $this->language = $language;
 
         return $this;
     }
@@ -269,7 +286,7 @@ final class Explorer
         $isWritten = array_filter($given, is_string(...)) !== [];
         $moves = [];
 
-        foreach ($step->message()->options as $option) {
+        foreach ($this->machine->options($step, $this->turn()) as $option) {
             $moves['[' . $option->label . ']'] = fn (): Advance => $this->machine->press($state, $option, $this->turn([]));
         }
 
@@ -428,6 +445,6 @@ final class Explorer
         $chat = new Chat('explorer', '1');
         $now = new DateTimeImmutable('2026-01-01 00:00:00 UTC');
 
-        return new Turn('explorer', $chat, '1', $now, $parts === null ? null : new Incoming($chat, '1', '1', $now, $parts));
+        return new Turn('explorer', $chat, '1', $now, $parts === null ? null : new Incoming($chat, '1', '1', $now, $parts), language: $this->language);
     }
 }

@@ -77,6 +77,7 @@ final readonly class Keeper
             $undelivered,
             $dialog->user,
             $dialog->waiting,
+            $dialog->language,
         ));
 
         if ($advance->message !== null) {
@@ -133,6 +134,7 @@ final readonly class Keeper
             $dialog->createdAt,
             $dialog->askedAt,
             user: $dialog->user,
+            language: $dialog->language,
         ));
         $this->tell($dialog, $reason, null);
 
@@ -152,7 +154,14 @@ final readonly class Keeper
         }
 
         $state = $this->states->make($waiting->state);
-        $turn = new Turn($waiting->id, $waiting->chat, $waiting->person, $this->clock->now(), user: $waiting->user);
+        $turn = new Turn(
+            $waiting->id,
+            $waiting->chat,
+            $waiting->person,
+            $this->clock->now(),
+            user: $waiting->user,
+            language: $waiting->language,
+        );
         $this->save($waiting, $this->machine->repeat($state, $turn), $state);
     }
 

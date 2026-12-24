@@ -13,6 +13,7 @@ use EugeneErg\Dialogs\CloseReason;
 use EugeneErg\Dialogs\Contracts\InterpreterInterface;
 use EugeneErg\Dialogs\Contracts\ResultInterface;
 use EugeneErg\Dialogs\Contracts\StepInterface;
+use EugeneErg\Dialogs\Contracts\TextsInterface;
 use EugeneErg\Dialogs\Exceptions\UnknownNameException;
 use EugeneErg\Dialogs\Incoming;
 use EugeneErg\Dialogs\Input\Choice;
@@ -65,13 +66,15 @@ final class Talk
 
     private int $reminders = 0;
 
-    private readonly Machine $machine;
+    private string|null $language = null;
+
+    private Machine $machine;
 
     private readonly States $states;
 
     private function __construct(private readonly Scenarios $scenarios)
     {
-        $this->machine = new Machine($scenarios);
+        $this->machine = new Machine($scenarios, new Keys());
         $this->states = new States($scenarios->catalog);
         $this->now = $this->remindedAt = new DateTimeImmutable('2026-01-01 00:00:00 UTC');
     }
@@ -108,6 +111,19 @@ final class Talk
         return $this;
     }
 
+    /**
+     * Real texts, instead of the keys.
+     *
+     * @param string|null $language of the person
+     */
+    public function texts(TextsInterface $texts, string|null $language = null): self
+    {
+        $this->machine = new Machine($this->scenarios, $texts);
+        $this->language = $language;
+
+        return $this;
+    }
+
     public function isGoing(): bool
     {
         return $this->state !== null;
@@ -120,7 +136,7 @@ final class Talk
      */
     public function question(): Question|null
     {
-        return $this->machine->question($this->current());
+        return $this->machine->question($this->current(), $this->turn());
     }
 
     public function stepName(): string
@@ -177,10 +193,10 @@ final class Talk
         $state = $this->current();
         $turn = $this->turn($parts);
         $text = $turn->message?->text() ?? '';
-        $question = $this->interpreter === null ? null : $this->machine->unclearQuestion($state, $parts, $text);
+        $question = $this->interpreter === null ? null : $this->machine->unclearQuestion($state, $parts, $text, $turn);
         $understood = $question === null ? null : $this->interpreter->understand($question, $text);
 
-        if ($understood === null || !$this->machine->isAnswer($state, $understood)) {
+        if ($understood === null || !$this->machine->isAnswer($state, $understood, $turn)) {
             return $this->take($this->machine->receive($state, $parts, $turn));
         }
 
@@ -338,7 +354,7 @@ final class Talk
             '1',
             $this->now,
             $parts,
-        ), understood: $understood);
+        ), understood: $understood, language: $this->language);
     }
 
     private function take(Advance $advance): self
