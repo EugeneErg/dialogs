@@ -118,7 +118,7 @@ trait StoragePromises
         $data = '{"text":"' . "\u{44F} \u{1F600} '" . '\\"\\\\\\u0000 %_","nested":{"list":[1,2.0],"empty":[],"object":{}},"none":null}';
         $dialogs = [
             $this->dialog(1, state: $data),
-            $this->dialog(2, person: 'Ann', remindAt: $this->moment(60), reminders: 2, undelivered: 3),
+            $this->dialog(2, person: 'Ann', remindAt: $this->moment(60), reminders: 2, undelivered: 3, user: '5', waiting: 'aZ'),
             $this->dialog(3, state: null, result: $data),
             $this->dialog(4, state: null, result: '{}'),
             $this->dialog(5, state: '"' . str_repeat('long ', 40_000) . '"'),
@@ -139,7 +139,7 @@ trait StoragePromises
     {
         $this->save($this->dialog(1));
 
-        foreach ([$this->dialog(1, state: '["changed"]', number: 2, remindAt: $this->moment(60), reminders: 1, undelivered: 1), $this->dialog(1)] as $changed) {
+        foreach ([$this->dialog(1, state: '["changed"]', number: 2, remindAt: $this->moment(60), reminders: 1, undelivered: 1, user: '5'), $this->dialog(1)] as $changed) {
             $this->save($changed);
             self::assertEquals([$changed], $this->storage()->findActive($this->chat()));
         }
@@ -471,6 +471,8 @@ trait StoragePromises
         DateTimeImmutable|null $remindAt = null,
         int $reminders = 0,
         int $undelivered = 0,
+        string|null $user = null,
+        string|null $waiting = null,
     ): DialogRecord {
         return new DialogRecord(
             md5('dialog ' . $id),
@@ -485,6 +487,8 @@ trait StoragePromises
             $remindAt,
             $reminders,
             $undelivered,
+            $user,
+            $waiting,
         );
     }
 

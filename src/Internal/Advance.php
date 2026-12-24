@@ -11,7 +11,8 @@ use EugeneErg\Dialogs\Message\Message;
 use LogicException;
 
 /**
- * What an input has led to: a question and the state that waits for its answer, or the end.
+ * What an input has led to: a question and the state that waits for its answer, or the end. Or nothing, when it is
+ * passed.
  *
  * @internal
  */
@@ -22,6 +23,7 @@ final readonly class Advance
         public State|null $state,
         public ResultInterface|null $result = null,
         public CloseReason|null $reason = null,
+        public bool $isPassed = false,
     ) {
     }
 

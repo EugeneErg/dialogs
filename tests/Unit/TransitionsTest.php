@@ -124,6 +124,16 @@ final class TransitionsTest extends TestCase
         Talk::with(new ForgetfulScenario())->start(new ForgetfulStart());
     }
 
+    /**
+     * Nobody waits for an answer to the last words: such a button would do nothing.
+     */
+    #[Test]
+    public function theLastWordsHaveNoAnswers(): void
+    {
+        $this->expectException(DeadOptionException::class);
+        Talk::with(new FarewellScenario())->start(new FarewellStart());
+    }
+
     #[Test]
     #[DataProvider('provideAnAnswerIsReadByItsTypeCases')]
     public function anAnswerIsReadByItsType(string $text, float|int|object|string $value): void
@@ -476,5 +486,27 @@ final class AnythingScenario
         $this->answers = [...$this->answers, $answer];
 
         return new Cancelled();
+    }
+}
+
+final readonly class FarewellStart
+{
+}
+
+#[Result('farewell')]
+final readonly class Farewell implements ResultInterface
+{
+    public function message(): Message
+    {
+        return Message::text('Bye')->choices(new Option('1', 'Wait'));
+    }
+}
+
+#[Scenario('farewell')]
+final readonly class FarewellScenario
+{
+    public function start(FarewellStart $start): Farewell
+    {
+        return new Farewell();
     }
 }

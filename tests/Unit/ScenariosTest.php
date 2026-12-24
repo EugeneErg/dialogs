@@ -18,6 +18,7 @@ use EugeneErg\Dialogs\Message\Message;
 use EugeneErg\Dialogs\Scenarios;
 use EugeneErg\Dialogs\Tests\Support\Pizza\PizzaScenario;
 use EugeneErg\Dialogs\Tests\Support\Pizza\PizzaStart;
+use EugeneErg\Dialogs\Transition\Pass;
 use EugeneErg\Dialogs\Transition\Repeat;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
@@ -98,6 +99,8 @@ final class ScenariosTest extends TestCase
         yield 'reminders that are no intervals' => [[DeafScenario::class], '"soon" does not'];
 
         yield 'a repeat of nothing' => [[RepeatScenario::class], 'at the start there is nothing to repeat'];
+
+        yield 'silence cannot be passed' => [[PassScenario::class], 'only a message of a person can be passed'];
 
         yield 'data that cannot be stored' => [[ServiceScenario::class], 'AskService::$scenarios'];
     }
@@ -429,5 +432,19 @@ final readonly class ServiceScenario
     public function answer(AskService $step, string $text): Done
     {
         return new Done();
+    }
+}
+
+#[Scenario('pass')]
+final readonly class PassScenario
+{
+    public function start(Go $start): AskDeaf
+    {
+        return new AskDeaf();
+    }
+
+    public function silence(AskDeaf $step, Silence $silence): Done|Pass
+    {
+        return $silence->number === 1 ? new Pass() : new Done();
     }
 }

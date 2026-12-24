@@ -16,8 +16,10 @@ use EugeneErg\Dialogs\Contracts\StepInterface;
 use EugeneErg\Dialogs\Contracts\SubdialogInterface;
 use EugeneErg\Dialogs\Exceptions\InvalidScenariosException;
 use EugeneErg\Dialogs\Input\Silence;
+use EugeneErg\Dialogs\Input\Undelivered;
 use EugeneErg\Dialogs\Input\Unfinished;
 use EugeneErg\Dialogs\Transition\Back;
+use EugeneErg\Dialogs\Transition\Pass;
 use EugeneErg\Dialogs\Transition\Repeat;
 use EugeneErg\Dialogs\Turn;
 use ReflectionClass;
@@ -132,6 +134,10 @@ final class Compiler
                 continue;
             }
 
+            if (in_array(Pass::class, $targets, true) && !$this->isFromPerson($from, $inputs)) {
+                $this->problems[] = sprintf('%s: only a message of a person can be passed', $where);
+            }
+
             foreach ($from as $step) {
                 if (!$this->isStep($step)) {
                     $this->problems[] = sprintf('%s: %s is not a step', $where, $step);
@@ -204,6 +210,21 @@ final class Compiler
         return $classes;
     }
 
+    /**
+     * @param list<string> $steps
+     * @param list<string> $inputs
+     */
+    private function isFromPerson(array $steps, array $inputs): bool
+    {
+        foreach ($steps as $step) {
+            if (is_a($step, SubdialogInterface::class, true)) {
+                return false;
+            }
+        }
+
+        return array_intersect($inputs, [Silence::class, Undelivered::class]) === [];
+    }
+
     private function checkInput(string $input, string $where): void
     {
         $isRead = in_array($input, ['string', 'int', 'float'], true)
@@ -230,7 +251,7 @@ final class Compiler
                 } elseif (is_a($target, ResultInterface::class, true)) {
                     $this->register('result', new ReflectionClass($target), Result::class);
                     array_push($this->problems, ...Records::problems($target));
-                } elseif ($target === Repeat::class || $target === Back::class) {
+                } elseif (in_array($target, [Repeat::class, Back::class, Pass::class], true)) {
                     if ($method === $blueprint->startMethod) {
                         $this->problems[] = sprintf('%s: at the start there is nothing to repeat', $where);
                     }
@@ -263,7 +284,7 @@ final class Compiler
         $leaves = false;
 
         foreach ($blueprint->methods[$step] ?? [] as $method) {
-            $leaves = $leaves || array_diff($blueprint->returns[$method], [$step, Repeat::class]) !== [];
+            $leaves = $leaves || array_diff($blueprint->returns[$method], [$step, Repeat::class, Pass::class]) !== [];
         }
 
         if (!$leaves) {
