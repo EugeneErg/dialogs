@@ -29,7 +29,8 @@ use EugeneErg\Dialogs\Tests\Support\Album\ClaimMade;
 use EugeneErg\Dialogs\Tests\Support\Album\ClaimScenario;
 use EugeneErg\Dialogs\Tests\Support\Album\ClaimStart;
 use EugeneErg\Dialogs\Tests\Support\MovingClock;
-use EugeneErg\Dialogs\Tests\Support\SqlStorage;
+use EugeneErg\Dialogs\Tests\Support\Storages;
+use EugeneErg\Dialogs\Tests\Support\TestStorageInterface;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -42,7 +43,7 @@ final class AlbumTest extends TestCase
 {
     private string $file;
 
-    private SqlStorage $storage;
+    private TestStorageInterface $storage;
 
     private MovingClock $clock;
 
@@ -58,7 +59,7 @@ final class AlbumTest extends TestCase
     protected function setUp(): void
     {
         $this->file = (string) tempnam(sys_get_temp_dir(), 'dialogs');
-        $this->storage = SqlStorage::create($this->file);
+        $this->storage = Storages::create($this->file);
         $this->clock = new MovingClock();
         $this->engine = new Engine(
             new Scenarios([ClaimScenario::class]),

@@ -3,6 +3,9 @@ includes:
   # Включение самых свежих и строгих правил, которые еще не вошли в основной релиз
   - phar://phpstan.phar/conf/bleedingEdge.neon
 
+  # The SQL in strings is checked too
+  - vendor/eugeneerg/preparer/extension.neon
+
   # Подключение популярных расширений (раскомментируйте нужные после их установки)
   # - vendor/phpstan/phpstan-strict-rules/rules.neon
   # - vendor/phpstan/phpstan-phpunit/extension.neon

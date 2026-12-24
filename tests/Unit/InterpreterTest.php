@@ -45,7 +45,8 @@ use EugeneErg\Dialogs\Tests\Support\Shop\ShopScenario;
 use EugeneErg\Dialogs\Tests\Support\Shop\ShopStart;
 use EugeneErg\Dialogs\Tests\Support\Shop\SupportScenario;
 use EugeneErg\Dialogs\Tests\Support\Shop\SupportStart;
-use EugeneErg\Dialogs\Tests\Support\SqlStorage;
+use EugeneErg\Dialogs\Tests\Support\Storages;
+use EugeneErg\Dialogs\Tests\Support\TestStorageInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -59,7 +60,7 @@ final class InterpreterTest extends TestCase
 {
     private string $file;
 
-    private SqlStorage $storage;
+    private TestStorageInterface $storage;
 
     private MovingClock $clock;
 
@@ -70,7 +71,7 @@ final class InterpreterTest extends TestCase
     protected function setUp(): void
     {
         $this->file = (string) tempnam(sys_get_temp_dir(), 'dialogs');
-        $this->storage = SqlStorage::create($this->file);
+        $this->storage = Storages::create($this->file);
         $this->clock = new MovingClock();
         $this->understands(static fn (string $text): string|null => match ($text) {
             'the bigger one' => '40 cm',

@@ -8,67 +8,37 @@ use DateTimeImmutable;
 use DateTimeZone;
 use EugeneErg\Dialogs\Channel\Reason;
 use EugeneErg\Dialogs\Chat;
-use EugeneErg\Dialogs\Contracts\ForgetInterface;
-use EugeneErg\Dialogs\Contracts\OutboxStorageInterface;
-use EugeneErg\Dialogs\Contracts\StorageInterface;
 use EugeneErg\Dialogs\Storage\DialogRecord;
 use EugeneErg\Dialogs\Storage\EditRecord;
 use EugeneErg\Dialogs\Storage\InvitationRecord;
 use EugeneErg\Dialogs\Storage\MessageRecord;
 use PDO;
-use PDOException;
 use PDOStatement;
-use RuntimeException;
 use Throwable;
 
 use function is_int;
 use function is_string;
 
 /**
- * SQLite, or PostgreSQL or MySQL when the environment has DIALOGS_DSN.
+ * By hand, for the tests that need no server. PostgreSQL and MySQL are in DatabaseStorage.
  */
-final readonly class SqlStorage implements ForgetInterface, OutboxStorageInterface, StorageInterface
+final readonly class SqliteStorage implements TestStorageInterface
 {
     private const string TIME = 'Y-m-d H:i:s.u';
 
-    private const int DEADLOCK = 1213;
-
-    /**
-     * What may be sent now.
-     */
-    private const string TO_SEND = <<<'SQL'
-        SELECT id FROM messages AS message
-        WHERE finished_at IS NULL AND (hidden_until IS NULL OR hidden_until <= :now)
-            AND (CAST(:channel AS CHAR) IS NULL OR (channel = :channel AND address = :address))
-            AND NOT EXISTS (
-                SELECT 1 FROM messages AS earlier
-                WHERE earlier.finished_at IS NULL AND earlier.position < message.position
-                    AND earlier.channel = message.channel AND earlier.address = message.address
-            )
-        ORDER BY created_at, position LIMIT 1
-        SQL;
-
-    private const string TO_EDIT = <<<'SQL'
-        SELECT id FROM messages
-        WHERE is_edit = 1 AND finished_at IS NOT NULL AND reason IS NULL
-            AND (edit_until IS NULL OR edit_until <= :now)
-            AND (CAST(:channel AS CHAR) IS NULL OR (channel = :channel AND address = :address))
-        ORDER BY created_at, position LIMIT 1
-        SQL;
-
-    private function __construct(public PDO $pdo)
+    public function __construct(private PDO $pdo)
     {
+        $pdo->exec('PRAGMA busy_timeout = 10000');
     }
 
-    /**
-     * With empty tables.
-     *
-     * @param string $file for SQLite
-     */
-    public static function create(string $file): self
+    public function pdo(): PDO
     {
-        $storage = self::connect($file);
-        $storage->createTables(<<<'SQL'
+        return $this->pdo;
+    }
+
+    public function createTables(): void
+    {
+        $this->pdo->exec(<<<'SQL'
             DROP TABLE IF EXISTS events;
             DROP TABLE IF EXISTS dialogs;
             DROP TABLE IF EXISTS messages;
@@ -104,43 +74,14 @@ final readonly class SqlStorage implements ForgetInterface, OutboxStorageInterfa
             );
             CREATE INDEX sent_of_message ON sent (message_id, part);
             SQL);
-
-        return $storage;
-    }
-
-    public static function connect(string $file): self
-    {
-        $dsn = getenv('DIALOGS_DSN');
-        $pdo = new PDO($dsn === false || $dsn === '' ? 'sqlite:' . $file : $dsn);
-        $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        $storage = new self($pdo);
-
-        match ($storage->driver()) {
-            'mysql' => $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED'),
-            'pgsql' => null,
-            default => $pdo->exec('PRAGMA busy_timeout = 10000'),
-        };
-
-        return $storage;
     }
 
     public function atomically(Chat $chat, callable $work): mixed
     {
-        if ($this->isMysql()) {
-            return $this->atomicallyInMysql($chat, $work);
-        }
-
         // SQLite has one writer at a time: stricter than a lock of a chat
-        $this->pdo->exec($this->isPostgres() ? 'BEGIN' : 'BEGIN IMMEDIATE');
+        $this->pdo->exec('BEGIN IMMEDIATE');
 
         try {
-            if ($this->isPostgres()) {
-                $this->run(
-                    'SELECT pg_advisory_xact_lock(hashtextextended(:chat, 0))',
-                    ['chat' => $chat->channel . '|' . $chat->address],
-                );
-            }
-
             $result = $work();
             $this->pdo->exec('COMMIT');
 
@@ -154,29 +95,17 @@ final readonly class SqlStorage implements ForgetInterface, OutboxStorageInterfa
 
     public function remember(Chat $chat, string $eventId, DateTimeImmutable $now): bool
     {
-        // MySQL counts 1 for an added row, 2 for a changed one, 0 for one that is as it was
         return $this->run(
-            'INSERT INTO events VALUES (:channel, :address, :id, 1, 0, :now)' . ($this->isMysql()
-                ? ' ON DUPLICATE KEY UPDATE handled = 1'
-                : ' ON CONFLICT (channel, address, id) DO UPDATE SET handled = 1 WHERE events.handled = 0'),
+            <<<'SQL'
+                INSERT INTO events VALUES (:channel, :address, :id, 1, 0, :now)
+                ON CONFLICT (channel, address, id) DO UPDATE SET handled = 1 WHERE events.handled = 0
+                SQL,
             [...$this->chat($chat), 'id' => $eventId, 'now' => $this->time($now)],
-        )->rowCount() > 0;
+        )->rowCount() === 1;
     }
 
     public function countFailure(Chat $chat, string $eventId, DateTimeImmutable $now): int
     {
-        if ($this->isMysql()) {
-            $this->run(
-                <<<'SQL'
-                    INSERT INTO events VALUES (:channel, :address, :id, 0, LAST_INSERT_ID(1), :now)
-                    ON DUPLICATE KEY UPDATE failures = LAST_INSERT_ID(failures + 1)
-                    SQL,
-                [...$this->chat($chat), 'id' => $eventId, 'now' => $this->time($now)],
-            );
-
-            return (int) $this->run('SELECT LAST_INSERT_ID()', [])->fetchColumn();
-        }
-
         return (int) $this->run(
             <<<'SQL'
                 INSERT INTO events VALUES (:channel, :address, :id, 0, 1, :now)
@@ -209,13 +138,14 @@ final readonly class SqlStorage implements ForgetInterface, OutboxStorageInterfa
             <<<'SQL'
                 INSERT INTO dialogs VALUES (
                     :id, :channel, :address, :person, :scenario, :number, :state, :result, :created, :asked,
-                    (SELECT next FROM (SELECT COALESCE(MAX(position), 0) + 1 AS next FROM dialogs WHERE channel = :channel AND address = :address) AS last),
+                    (SELECT COALESCE(MAX(position), 0) + 1 FROM dialogs WHERE channel = :channel AND address = :address),
                     :remind, :reminders, :undelivered, :user, :waiting, :language
                 )
-                SQL . $this->orReplace([
-                'number', 'state', 'result', 'asked_at', 'position', 'remind_at', 'reminders', 'undelivered', 'user_id',
-                'waiting', 'language',
-            ]),
+                ON CONFLICT (id) DO UPDATE SET number = excluded.number, state = excluded.state, result = excluded.result,
+                    asked_at = excluded.asked_at, position = excluded.position, remind_at = excluded.remind_at,
+                    reminders = excluded.reminders, undelivered = excluded.undelivered, user_id = excluded.user_id,
+                    waiting = excluded.waiting, language = excluded.language
+                SQL,
             [
                 ...$this->chat($dialog->chat),
                 'id' => $dialog->id,
@@ -280,7 +210,7 @@ final readonly class SqlStorage implements ForgetInterface, OutboxStorageInterfa
             <<<'SQL'
                 INSERT INTO messages (id, channel, address, dialog_id, number, name, source, content, created_at, reply_to, position)
                 VALUES (:id, :channel, :address, :dialog, :number, :name, :source, :content, :created, :reply,
-                    (SELECT next FROM (SELECT COALESCE(MAX(position), 0) + 1 AS next FROM messages WHERE channel = :channel AND address = :address) AS last))
+                    (SELECT COALESCE(MAX(position), 0) + 1 FROM messages WHERE channel = :channel AND address = :address))
                 SQL,
             [
                 ...$this->chat($message->chat),
@@ -334,21 +264,10 @@ final readonly class SqlStorage implements ForgetInterface, OutboxStorageInterfa
 
     public function takeInvitation(string $hash, DateTimeImmutable $now): InvitationRecord|null
     {
-        $parameters = ['hash' => $hash, 'now' => $this->time($now)];
-
-        if ($this->isMysql()) {
-            // whoever comes second waits here, and finds nothing
-            $row = $this->rows(
-                'SELECT * FROM invitations WHERE hash = :hash AND expires_at > :now FOR UPDATE',
-                $parameters,
-            )[0] ?? null;
-            $this->run('DELETE FROM invitations WHERE hash = :hash AND expires_at > :now', $parameters);
-        } else {
-            $row = $this->rows(
-                'DELETE FROM invitations WHERE hash = :hash AND expires_at > :now RETURNING *',
-                $parameters,
-            )[0] ?? null;
-        }
+        $row = $this->rows(
+            'DELETE FROM invitations WHERE hash = :hash AND expires_at > :now RETURNING *',
+            ['hash' => $hash, 'now' => $this->time($now)],
+        )[0] ?? null;
 
         return $row === null ? null : new InvitationRecord(
             (string) $row['hash'],
@@ -382,14 +301,20 @@ final readonly class SqlStorage implements ForgetInterface, OutboxStorageInterfa
 
     public function lease(DateTimeImmutable $now, DateTimeImmutable $until, Chat|null $chat): MessageRecord|null
     {
-        if ($this->isMysql()) {
-            $id = $this->leaseInMysql(self::TO_SEND, 'hidden_until', $this->leaseOf($now, $until, $chat));
-
-            return $id === null ? null : $this->findMessage($id);
-        }
-
         return $this->messages($this->rows(
-            'UPDATE messages SET hidden_until = :until WHERE id = (' . self::TO_SEND . $this->skipLocked() . ') RETURNING id',
+            <<<'SQL'
+                UPDATE messages SET hidden_until = :until WHERE id = (
+                    SELECT id FROM messages AS message
+                    WHERE finished_at IS NULL AND (hidden_until IS NULL OR hidden_until <= :now)
+                        AND (CAST(:channel AS TEXT) IS NULL OR (channel = :channel AND address = :address))
+                        AND NOT EXISTS (
+                            SELECT 1 FROM messages AS earlier
+                            WHERE earlier.finished_at IS NULL AND earlier.position < message.position
+                                AND earlier.channel = message.channel AND earlier.address = message.address
+                        )
+                    ORDER BY created_at, position LIMIT 1
+                ) RETURNING id
+                SQL,
             $this->leaseOf($now, $until, $chat),
         ))[0] ?? null;
     }
@@ -399,7 +324,7 @@ final readonly class SqlStorage implements ForgetInterface, OutboxStorageInterfa
         $this->run(
             <<<'SQL'
                 INSERT INTO sent (channel, address, id, message_id, part)
-                SELECT channel, address, :sent, id, (SELECT COUNT(*) FROM sent AS parts WHERE parts.message_id = :id)
+                SELECT channel, address, :sent, id, (SELECT COUNT(*) FROM sent WHERE message_id = :id)
                 FROM messages WHERE id = :id
                 SQL,
             ['id' => $id, 'sent' => $sentId],
@@ -421,23 +346,21 @@ final readonly class SqlStorage implements ForgetInterface, OutboxStorageInterfa
 
     public function leaseEdit(DateTimeImmutable $now, DateTimeImmutable $until, Chat|null $chat): EditRecord|null
     {
-        if ($this->isMysql()) {
-            $id = $this->leaseInMysql(self::TO_EDIT, 'edit_until', $this->leaseOf($now, $until, $chat));
-        } else {
-            $id = $this->rows(
-                'UPDATE messages SET edit_until = :until WHERE id = (' . self::TO_EDIT . $this->skipLocked() . ') RETURNING id',
-                $this->leaseOf($now, $until, $chat),
-            )[0]['id'] ?? null;
-        }
+        $row = $this->rows(
+            <<<'SQL'
+                UPDATE messages SET edit_until = :until WHERE id = (
+                    SELECT id FROM messages
+                    WHERE is_edit = 1 AND finished_at IS NOT NULL AND reason IS NULL
+                        AND (edit_until IS NULL OR edit_until <= :now)
+                        AND (CAST(:channel AS TEXT) IS NULL OR (channel = :channel AND address = :address))
+                    ORDER BY created_at, position LIMIT 1
+                ) RETURNING id, chosen
+                SQL,
+            $this->leaseOf($now, $until, $chat),
+        )[0] ?? null;
+        $message = $row === null ? null : $this->findMessage((string) $row['id']);
 
-        if ($id === null) {
-            return null;
-        }
-
-        $message = $this->findMessage((string) $id);
-        $chosen = $this->run('SELECT chosen FROM messages WHERE id = :id', ['id' => $id])->fetchColumn();
-
-        return $message === null ? null : new EditRecord($message, is_string($chosen) ? $chosen : null);
+        return $message === null ? null : new EditRecord($message, $row['chosen'] === null ? null : (string) $row['chosen']);
     }
 
     public function postponeEdit(string $id, DateTimeImmutable $until): void
@@ -450,9 +373,6 @@ final readonly class SqlStorage implements ForgetInterface, OutboxStorageInterfa
         $this->run('UPDATE messages SET is_edit = 0 WHERE id = :id', ['id' => $id]);
     }
 
-    /**
-     * For tests: the last thing said in the chat.
-     */
     public function lastMessage(Chat $chat): MessageRecord|null
     {
         $row = $this->rows(
@@ -479,116 +399,6 @@ final readonly class SqlStorage implements ForgetInterface, OutboxStorageInterfa
     }
 
     /**
-     * The lock is taken before the transaction begins and is given back after it ends: whoever waited for it sees all that
-     * was done.
-     *
-     * @template T
-     *
-     * @param callable(): T $work
-     *
-     * @return T
-     */
-    private function atomicallyInMysql(Chat $chat, callable $work): mixed
-    {
-        // a name has no more than 64 characters
-        $lock = ['lock' => 'dialogs:' . md5($chat->channel . '|' . $chat->address)];
-
-        if ((int) $this->run('SELECT GET_LOCK(:lock, 10)', $lock)->fetchColumn() !== 1) {
-            throw new RuntimeException('The chat is busy.');
-        }
-
-        try {
-            for ($try = 1;; ++$try) {
-                $this->pdo->exec('START TRANSACTION');
-
-                try {
-                    $result = $work();
-                    $this->pdo->exec('COMMIT');
-
-                    return $result;
-                } catch (Throwable $exception) {
-                    $this->pdo->exec('ROLLBACK');
-
-                    if ($try === 5 || !$this->isDeadlock($exception)) {
-                        throw $exception;
-                    }
-                }
-            }
-        } finally {
-            $this->run('SELECT RELEASE_LOCK(:lock)', $lock)->fetchColumn();
-        }
-    }
-
-    private function isDeadlock(Throwable|null $exception): bool
-    {
-        return $exception !== null && (
-            ($exception instanceof PDOException && ($exception->errorInfo[1] ?? null) === self::DEADLOCK)
-            || $this->isDeadlock($exception->getPrevious())
-        );
-    }
-
-    /**
-     * There is no RETURNING, and FOR UPDATE SKIP LOCKED locks every row it had to sort, not only the first: others would
-     * find nothing. So a message is taken by whoever changes it first, and the rest look again.
-     *
-     * @param array<string, string|null> $parameters
-     */
-    private function leaseInMysql(string $search, string $until, array $parameters): string|null
-    {
-        while (true) {
-            $id = $this->run($search, array_diff_key($parameters, ['until' => 0]))->fetchColumn();
-
-            if (!is_string($id)) {
-                return null;
-            }
-
-            $isTaken = $this->run(
-                "UPDATE messages SET {$until} = :until WHERE id = :id AND ({$until} IS NULL OR {$until} <= :now)",
-                ['id' => $id, 'now' => $parameters['now'], 'until' => $parameters['until']],
-            )->rowCount() === 1;
-
-            if ($isTaken) {
-                return $id;
-            }
-        }
-    }
-
-    /**
-     * MySQL needs a length for a key, and by default takes "a" for "A".
-     */
-    private function createTables(string $sql): void
-    {
-        if ($this->isMysql()) {
-            $sql = str_replace(['TEXT', ');'], ['VARCHAR(191)', ') COLLATE utf8mb4_0900_bin;'], $sql);
-            $sql = (string) preg_replace('/\\b(start|state|result|waiting|content|chosen|source) VARCHAR\\(191\\)/', '$1 LONGTEXT', $sql);
-            $sql = (string) preg_replace('/(CREATE INDEX [^;]+\\)) COLLATE utf8mb4_0900_bin;/', '$1;', $sql);
-        }
-
-        // one by one: of many at once PDO reports only the first error
-        foreach (array_filter(array_map(trim(...), explode(';', $sql))) as $statement) {
-            $this->pdo->exec($statement);
-        }
-    }
-
-    /**
-     * @param list<string> $columns
-     */
-    private function orReplace(array $columns): string
-    {
-        return $this->isMysql()
-            ? ' ON DUPLICATE KEY UPDATE ' . implode(', ', array_map(static fn (string $name): string => "{$name} = VALUES({$name})", $columns))
-            : ' ON CONFLICT (id) DO UPDATE SET ' . implode(', ', array_map(static fn (string $name): string => "{$name} = excluded.{$name}", $columns));
-    }
-
-    /**
-     * Two senders at once take two messages.
-     */
-    private function skipLocked(): string
-    {
-        return $this->isPostgres() ? ' FOR UPDATE SKIP LOCKED' : '';
-    }
-
-    /**
      * @return array<string, string|null>
      */
     private function leaseOf(DateTimeImmutable $now, DateTimeImmutable $until, Chat|null $chat): array
@@ -611,21 +421,6 @@ final readonly class SqlStorage implements ForgetInterface, OutboxStorageInterfa
         return array_values(array_filter(
             array_map(fn (array $row): MessageRecord|null => $this->findMessage((string) $row['id']), $rows),
         ));
-    }
-
-    private function isPostgres(): bool
-    {
-        return $this->driver() === 'pgsql';
-    }
-
-    private function isMysql(): bool
-    {
-        return $this->driver() === 'mysql';
-    }
-
-    private function driver(): mixed
-    {
-        return $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
     }
 
     /**

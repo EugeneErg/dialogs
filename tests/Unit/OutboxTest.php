@@ -33,10 +33,11 @@ use EugeneErg\Dialogs\Tests\Support\Menu\Served;
 use EugeneErg\Dialogs\Tests\Support\MovingClock;
 use EugeneErg\Dialogs\Tests\Support\Pizza\PizzaScenario;
 use EugeneErg\Dialogs\Tests\Support\Pizza\PizzaStart;
-use EugeneErg\Dialogs\Tests\Support\SqlStorage;
+use EugeneErg\Dialogs\Tests\Support\Storages;
 use EugeneErg\Dialogs\Tests\Support\Survey\AskWord;
 use EugeneErg\Dialogs\Tests\Support\Survey\SurveyScenario;
 use EugeneErg\Dialogs\Tests\Support\Survey\SurveyStart;
+use EugeneErg\Dialogs\Tests\Support\TestStorageInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -53,7 +54,7 @@ final class OutboxTest extends TestCase
 {
     private string $file;
 
-    private SqlStorage $storage;
+    private TestStorageInterface $storage;
 
     private MovingClock $clock;
 
@@ -66,7 +67,7 @@ final class OutboxTest extends TestCase
     protected function setUp(): void
     {
         $this->file = (string) tempnam(sys_get_temp_dir(), 'dialogs');
-        $this->storage = SqlStorage::create($this->file);
+        $this->storage = Storages::create($this->file);
         $this->clock = new MovingClock();
         $this->engine = new Engine(
             new Scenarios([MenuScenario::class, PizzaScenario::class, SurveyScenario::class]),
