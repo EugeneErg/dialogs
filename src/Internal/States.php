@@ -1,0 +1,152 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Dialogs\Internal;
+
+use EugeneErg\Dialogs\Contracts\ResultInterface;
+use EugeneErg\Dialogs\Contracts\StepInterface;
+use EugeneErg\Dialogs\Contracts\SubdialogInterface;
+use EugeneErg\Dialogs\Exceptions\DataException;
+use EugeneErg\Dialogs\Exceptions\UnknownNameException;
+
+use function is_array;
+use function is_string;
+
+use const JSON_PRESERVE_ZERO_FRACTION;
+use const JSON_THROW_ON_ERROR;
+use const JSON_UNESCAPED_SLASHES;
+use const JSON_UNESCAPED_UNICODE;
+
+/**
+ * Writes states and results as JSON: names from the attributes, never those of classes.
+ *
+ * @internal
+ */
+final readonly class States
+{
+    public function __construct(private Catalog $catalog)
+    {
+    }
+
+    public function dump(State $state): string
+    {
+        $frames = [];
+
+        foreach ($state->frames as $frame) {
+            $frames[] = [
+                'scenario' => $this->catalog->blueprints[$frame->scenario]->name,
+                'step' => $frame->step === null ? null : $this->dumpNamed($frame->step, $this->catalog->steps),
+                'history' => array_map(
+                    fn (object $step): array => $this->dumpNamed($step, $this->catalog->steps),
+                    $frame->history,
+                ),
+            ];
+        }
+
+        return $this->encode($frames);
+    }
+
+    public function make(string $json): State
+    {
+        $frames = [];
+
+        foreach ($this->decode($json) as $frame) {
+            if (!is_array($frame) || !is_string($frame['scenario'] ?? null) || !is_array($frame['history'] ?? null)) {
+                throw new DataException('The stored state is broken.');
+            }
+
+            $history = [];
+
+            foreach ($frame['history'] as $step) {
+                $history[] = $this->makeStep($step);
+            }
+
+            $frames[] = new Frame($this->scenario($frame['scenario']), $this->makeStep($frame['step'] ?? null), $history);
+        }
+
+        return $frames === [] ? throw new DataException('The stored state is empty.') : new State($frames);
+    }
+
+    public function dumpResult(ResultInterface $result): string
+    {
+        return $this->encode($this->dumpNamed($result, $this->catalog->results));
+    }
+
+    public function makeResult(string $json): ResultInterface
+    {
+        $result = $this->makeNamed($this->decode($json), 'result', $this->catalog->results);
+
+        return $result instanceof ResultInterface ? $result : throw new DataException('The stored result is broken.');
+    }
+
+    private function makeStep(mixed $step): StepInterface|SubdialogInterface
+    {
+        $object = $this->makeNamed($step, 'step', $this->catalog->steps);
+
+        return $object instanceof StepInterface || $object instanceof SubdialogInterface
+            ? $object
+            : throw new DataException('The stored step is broken.');
+    }
+
+    /**
+     * @param array<string, class-string> $names
+     *
+     * @return array{name: string, data: object}
+     */
+    private function dumpNamed(object $object, array $names): array
+    {
+        $name = array_search($object::class, $names, true);
+
+        return $name === false
+            ? throw new UnknownNameException('name for', $object::class)
+            : ['name' => (string) $name, 'data' => (object) Records::dump($object)];
+    }
+
+    /**
+     * @param array<string, class-string> $names
+     */
+    private function makeNamed(mixed $record, string $kind, array $names): object
+    {
+        if (!is_array($record) || !is_string($record['name'] ?? null) || !is_array($record['data'] ?? null)) {
+            throw new DataException('The stored ' . $kind . ' is broken.');
+        }
+
+        return Records::make(
+            $names[$record['name']] ?? throw new UnknownNameException($kind, $record['name']),
+            $record['data'],
+        );
+    }
+
+    /**
+     * @return class-string
+     */
+    private function scenario(string $name): string
+    {
+        foreach ($this->catalog->blueprints as $class => $blueprint) {
+            if ($blueprint->name === $name) {
+                return $class;
+            }
+        }
+
+        throw new UnknownNameException('scenario', $name);
+    }
+
+    /**
+     * @param array<mixed> $data
+     */
+    private function encode(array $data): string
+    {
+        return json_encode($data, JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION);
+    }
+
+    /**
+     * @return array<mixed>
+     */
+    private function decode(string $json): array
+    {
+        $data = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+
+        return is_array($data) ? $data : throw new DataException('The stored data is broken.');
+    }
+}

@@ -13,7 +13,7 @@
     "phpunit/phpunit": "^12.5"
   },
   "suggest": {
-    "phpunit/phpunit": "To check your own storage with EugeneErg\\Dialogs\\Testing\\DialogStoragePromises"
+    "phpunit/phpunit": "To test your scenarios with EugeneErg\\Dialogs\\Testing\\Talk"
   },
   "autoload": {
     "psr-4": {

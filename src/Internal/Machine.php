@@ -1,0 +1,238 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Dialogs\Internal;
+
+use EugeneErg\Dialogs\Contracts\ResultInterface;
+use EugeneErg\Dialogs\Contracts\StepInterface;
+use EugeneErg\Dialogs\Contracts\SubdialogInterface;
+use EugeneErg\Dialogs\Exceptions\DeadOptionException;
+use EugeneErg\Dialogs\Exceptions\TooManyScenariosException;
+use EugeneErg\Dialogs\Exceptions\UnknownNameException;
+use EugeneErg\Dialogs\Input\Unclear;
+use EugeneErg\Dialogs\Message\Option;
+use EugeneErg\Dialogs\Scenarios;
+use EugeneErg\Dialogs\Transition\Back;
+use EugeneErg\Dialogs\Transition\Repeat;
+use LogicException;
+
+use function array_slice;
+use function count;
+use function in_array;
+use function is_callable;
+use function is_object;
+
+/**
+ * Moves a dialog: a state and an input give the next state. It knows no storage, no network and no time.
+ *
+ * @internal
+ */
+final readonly class Machine
+{
+    private const int MAX_SCENARIOS = 10;
+
+    public function __construct(private Scenarios $scenarios)
+    {
+    }
+
+    public function start(object $start): Advance
+    {
+        return $this->go([], $start);
+    }
+
+    public function press(State $state, Option $option): Advance
+    {
+        return $this->call($state, Answers::typeOf($option), Answers::fromOption($option));
+    }
+
+    public function say(State $state, string $text): Advance
+    {
+        $inputs = $this->inputs($state);
+        $answer = Answers::fromText($text, $inputs, $state->step()->message()->options);
+
+        if ($answer !== null) {
+            return $this->call($state, ...$answer);
+        }
+
+        return in_array(Unclear::class, $inputs, true)
+            ? $this->call($state, Unclear::class, new Unclear($text))
+            : $this->go($state->frames, new Repeat());
+    }
+
+    /**
+     * An event of the application, silence and the like.
+     *
+     * @return Advance|null null when the current step does not wait for it
+     */
+    public function send(State $state, object $input): Advance|null
+    {
+        $inputs = $this->inputs($state);
+
+        if (in_array($input::class, $inputs, true)) {
+            return $this->call($state, $input::class, $input);
+        }
+
+        foreach ($inputs as $type) {
+            if ($input instanceof $type) {
+                return $this->call($state, $type, $input);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function inputs(State $state): array
+    {
+        return $this->blueprint($state->top()->scenario)->inputs($state->step()::class);
+    }
+
+    private function call(State $state, string $type, mixed $input): Advance
+    {
+        return $this->go($state->frames, $this->answer($state->top(), $type, $input));
+    }
+
+    /**
+     * @param list<Frame> $frames
+     */
+    private function go(array $frames, object $next): Advance
+    {
+        $note = '';
+        $path = [];
+
+        while (true) {
+            if ($next instanceof Repeat) {
+                $note = $next->note === '' ? $note : $next->note;
+                $step = $this->last($frames)->step;
+
+                if ($step instanceof StepInterface) {
+                    return $this->ask($frames, $step, $note);
+                }
+
+                $next = $step instanceof SubdialogInterface
+                    ? $step->start()
+                    : throw new LogicException('There is nothing to repeat at the start.');
+                $frames[] = $this->enter($next, $path);
+                $next = $this->begin($next);
+            } elseif ($next instanceof Back) {
+                $back = $this->last($frames)->back();
+
+                if ($back !== null || count($frames) === 1) {
+                    $frames = $this->replace($frames, $back ?? $this->last($frames));
+                    $next = new Repeat();
+                } else {
+                    array_pop($frames);
+                }
+            } elseif ($next instanceof ResultInterface) {
+                array_pop($frames);
+
+                if ($frames === []) {
+                    return new Advance($next->message(), null, $next);
+                }
+
+                $next = $this->answer($this->last($frames), $next::class, $next);
+            } elseif ($next instanceof StepInterface || $next instanceof SubdialogInterface) {
+                $frames = $this->replace($frames, $this->last($frames)->to($next));
+                $next = new Repeat();
+            } else {
+                $frames = $this->replace($frames, $this->enter($next, $path));
+                $next = $this->begin($next);
+            }
+        }
+    }
+
+    /**
+     * @param list<Frame> $frames
+     */
+    private function ask(array $frames, StepInterface $step, string $note): Advance
+    {
+        $message = $step->message();
+        $state = $frames === [] ? throw new LogicException('The dialog has not started.') : new State($frames);
+        $inputs = $this->inputs($state);
+
+        foreach ($message->options as $option) {
+            if (!in_array(Answers::typeOf($option), $inputs, true)) {
+                throw new DeadOptionException($step::class, $option->label, Answers::typeOf($option));
+            }
+        }
+
+        return new Advance($message->withNote($note), $state);
+    }
+
+    /**
+     * @param list<class-string> $path the scenarios started by one input, to stop those that go round
+     */
+    private function enter(object $start, array &$path): Frame
+    {
+        $path[] = $start::class;
+
+        if (count($path) > self::MAX_SCENARIOS) {
+            throw new TooManyScenariosException($path);
+        }
+
+        return new Frame($this->scenarioOf($start));
+    }
+
+    private function begin(object $start): object
+    {
+        $scenario = $this->scenarioOf($start);
+
+        return $this->invoke($scenario, $this->blueprint($scenario)->startMethod, $start);
+    }
+
+    private function answer(Frame $frame, string $type, mixed $input): object
+    {
+        $step = $frame->step ?? throw new LogicException('The scenario has not started.');
+        $method = $this->blueprint($frame->scenario)->methods[$step::class][$type]
+            ?? throw new LogicException($frame->scenario . ' has no method for ' . $type . ' at ' . $step::class . '.');
+
+        return $this->invoke($frame->scenario, $method, $step, $input);
+    }
+
+    /**
+     * @param class-string $scenario
+     */
+    private function invoke(string $scenario, string $method, mixed ...$arguments): object
+    {
+        $callable = [$this->scenarios->make($scenario), $method];
+        $next = is_callable($callable) ? $callable(...$arguments) : null;
+
+        return is_object($next) ? $next : throw new LogicException($scenario . '::' . $method . '() gave no object.');
+    }
+
+    /**
+     * @return class-string
+     */
+    private function scenarioOf(object $start): string
+    {
+        return $this->scenarios->catalog->starts[$start::class]
+            ?? throw new UnknownNameException('start', $start::class);
+    }
+
+    private function blueprint(string $scenario): Blueprint
+    {
+        return $this->scenarios->catalog->blueprints[$scenario]
+            ?? throw new UnknownNameException('scenario', $scenario);
+    }
+
+    /**
+     * @param list<Frame> $frames
+     *
+     * @return non-empty-list<Frame>
+     */
+    private function replace(array $frames, Frame $last): array
+    {
+        return [...array_slice($frames, 0, -1), $last];
+    }
+
+    /**
+     * @param list<Frame> $frames
+     */
+    private function last(array $frames): Frame
+    {
+        return $frames[count($frames) - 1] ?? throw new LogicException('The dialog has not started.');
+    }
+}
