@@ -22,6 +22,8 @@ final readonly class DialogRecord
      * @param DateTimeImmutable|null $remindAt when to look whether the person is silent
      * @param int $reminders how many times the silence has been heard since the question
      * @param int $undelivered how many questions in a row have not come to the person
+     * @param string|null $user of the application
+     * @param string|null $waiting the id of the dialog that waits for the end of this one
      */
     public function __construct(
         public string $id,
@@ -36,11 +38,33 @@ final readonly class DialogRecord
         public DateTimeImmutable|null $remindAt = null,
         public int $reminders = 0,
         public int $undelivered = 0,
+        public string|null $user = null,
+        public string|null $waiting = null,
     ) {
     }
 
     public function isActive(): bool
     {
         return $this->state !== null;
+    }
+
+    public function ofUser(string|null $user): self
+    {
+        return new self(
+            $this->id,
+            $this->chat,
+            $this->person,
+            $this->scenario,
+            $this->number,
+            $this->state,
+            $this->result,
+            $this->createdAt,
+            $this->askedAt,
+            $this->remindAt,
+            $this->reminders,
+            $this->undelivered,
+            $user,
+            $this->waiting,
+        );
     }
 }

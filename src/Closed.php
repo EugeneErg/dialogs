@@ -14,6 +14,7 @@ final readonly class Closed
     /**
      * @param string $scenario the name it began with
      * @param ResultInterface|null $result only when it is finished
+     * @param string|null $user of the application, when he is known
      */
     public function __construct(
         public string $dialogId,
@@ -22,6 +23,7 @@ final readonly class Closed
         public string $scenario,
         public CloseReason $reason,
         public ResultInterface|null $result = null,
+        public string|null $user = null,
     ) {
     }
 }

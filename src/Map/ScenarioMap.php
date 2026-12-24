@@ -6,6 +6,7 @@ namespace EugeneErg\Dialogs\Map;
 
 use EugeneErg\Dialogs\Contracts\ResultInterface;
 use EugeneErg\Dialogs\Transition\Back;
+use EugeneErg\Dialogs\Transition\Pass;
 use EugeneErg\Dialogs\Transition\Repeat;
 
 use function in_array;
@@ -27,7 +28,8 @@ final readonly class ScenarioMap
     }
 
     /**
-     * A stateDiagram of https://mermaid.js.org. Repeat and Back are left out: they lead where the person has been.
+     * A stateDiagram of https://mermaid.js.org. Repeat, Back and Pass are left out: they lead
+     * where the person has been.
      */
     public function toMermaid(): string
     {
@@ -36,7 +38,7 @@ final readonly class ScenarioMap
         $ends = [];
 
         foreach ($this->ways as $way) {
-            if ($way->to === Repeat::class || $way->to === Back::class) {
+            if (in_array($way->to, [Repeat::class, Back::class, Pass::class], true)) {
                 continue;
             }
 

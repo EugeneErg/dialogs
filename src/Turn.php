@@ -15,6 +15,7 @@ final readonly class Turn
      * @param string $dialogId for Engine::signal()
      * @param string|null $person null when the dialog belongs to a chat, and nobody has answered yet
      * @param Incoming|null $message null when it is not a person who moves the dialog
+     * @param string|null $user of the application, when he is known
      */
     public function __construct(
         public string $dialogId,
@@ -22,6 +23,7 @@ final readonly class Turn
         public string|null $person,
         public DateTimeImmutable $now,
         public Incoming|null $message = null,
+        public string|null $user = null,
     ) {
     }
 }

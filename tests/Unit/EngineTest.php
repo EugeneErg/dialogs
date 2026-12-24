@@ -467,7 +467,7 @@ final class EngineTest extends TestCase
             ),
             $this->storage,
             $this->clock,
-            $listener,
+            listener: $listener,
         );
     }
 

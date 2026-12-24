@@ -51,7 +51,8 @@ final readonly class SqlStorage implements OutboxStorageInterface, StorageInterf
             CREATE TABLE dialogs (
                 id TEXT PRIMARY KEY, channel TEXT NOT NULL, address TEXT NOT NULL, person TEXT, scenario TEXT NOT NULL,
                 number INTEGER NOT NULL, state TEXT, result TEXT, created_at TEXT NOT NULL, asked_at TEXT NOT NULL,
-                position INTEGER NOT NULL, remind_at TEXT, reminders INTEGER NOT NULL, undelivered INTEGER NOT NULL
+                position INTEGER NOT NULL, remind_at TEXT, reminders INTEGER NOT NULL, undelivered INTEGER NOT NULL,
+                user_id TEXT, waiting TEXT
             );
             CREATE INDEX dialogs_to_remind ON dialogs (remind_at);
             CREATE INDEX dialogs_of_chat ON dialogs (channel, address, position);
@@ -158,11 +159,12 @@ final readonly class SqlStorage implements OutboxStorageInterface, StorageInterf
                 INSERT INTO dialogs VALUES (
                     :id, :channel, :address, :person, :scenario, :number, :state, :result, :created, :asked,
                     (SELECT COALESCE(MAX(position), 0) + 1 FROM dialogs WHERE channel = :channel AND address = :address),
-                    :remind, :reminders, :undelivered
+                    :remind, :reminders, :undelivered, :user, :waiting
                 )
                 ON CONFLICT (id) DO UPDATE SET number = excluded.number, state = excluded.state, result = excluded.result,
                     asked_at = excluded.asked_at, position = excluded.position, remind_at = excluded.remind_at,
-                    reminders = excluded.reminders, undelivered = excluded.undelivered
+                    reminders = excluded.reminders, undelivered = excluded.undelivered, user_id = excluded.user_id,
+                    waiting = excluded.waiting
                 SQL,
             [
                 ...$this->chat($dialog->chat),
@@ -177,6 +179,8 @@ final readonly class SqlStorage implements OutboxStorageInterface, StorageInterf
                 'remind' => $dialog->remindAt === null ? null : $this->time($dialog->remindAt),
                 'reminders' => $dialog->reminders,
                 'undelivered' => $dialog->undelivered,
+                'user' => $dialog->user,
+                'waiting' => $dialog->waiting,
             ],
         );
     }
@@ -428,6 +432,8 @@ final readonly class SqlStorage implements OutboxStorageInterface, StorageInterf
             $row['remind_at'] === null ? null : $this->makeTime((string) $row['remind_at']),
             (int) $row['reminders'],
             (int) $row['undelivered'],
+            $row['user_id'] === null ? null : (string) $row['user_id'],
+            $row['waiting'] === null ? null : (string) $row['waiting'],
         ), $this->rows($sql, $parameters));
     }
 

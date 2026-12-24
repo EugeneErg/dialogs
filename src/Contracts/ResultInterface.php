@@ -12,7 +12,7 @@ use EugeneErg\Dialogs\Message\Message;
 interface ResultInterface
 {
     /**
-     * The last words; null ends in silence.
+     * The last words; null ends in silence. They cannot have answers to choose: nobody waits for one.
      */
     public function message(): Message|null;
 }

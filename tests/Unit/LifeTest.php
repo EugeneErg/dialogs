@@ -100,7 +100,7 @@ final class LifeTest extends TestCase
             new Scenarios([BookingScenario::class, PhoneScenario::class, PizzaScenario::class]),
             $this->storage,
             $this->clock,
-            $listener,
+            listener: $listener,
         );
     }
 

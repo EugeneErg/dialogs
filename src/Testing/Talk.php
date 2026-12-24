@@ -45,6 +45,8 @@ final class Talk
 
     private CloseReason|null $reason = null;
 
+    private bool $isPassed = false;
+
     /**
      * @var list<Message>
      */
@@ -260,6 +262,16 @@ final class Talk
     }
 
     /**
+     * The scenario has given Pass to the last message.
+     */
+    public function assertPassed(): self
+    {
+        Assert::assertTrue($this->isPassed, 'The message was taken.');
+
+        return $this;
+    }
+
+    /**
      * In the last message.
      */
     public function assertSaid(string $text): self
@@ -288,6 +300,12 @@ final class Talk
 
     private function take(Advance $advance): self
     {
+        $this->isPassed = $advance->isPassed;
+
+        if ($advance->isPassed) {
+            return $this;
+        }
+
         if ($advance->message !== null) {
             $this->messages[] = $advance->message;
         }

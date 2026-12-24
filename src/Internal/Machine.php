@@ -18,6 +18,7 @@ use EugeneErg\Dialogs\Input\Unfinished;
 use EugeneErg\Dialogs\Message\Option;
 use EugeneErg\Dialogs\Scenarios;
 use EugeneErg\Dialogs\Transition\Back;
+use EugeneErg\Dialogs\Transition\Pass;
 use EugeneErg\Dialogs\Transition\Repeat;
 use EugeneErg\Dialogs\Turn;
 use LogicException;
@@ -115,6 +116,14 @@ final readonly class Machine
     }
 
     /**
+     * Asks the current question again.
+     */
+    public function repeat(State $state, Turn $turn): Advance
+    {
+        return $this->go($state->frames, new Repeat(), $turn);
+    }
+
+    /**
      * Ends the current scenario without a result. The one that has called it may go on.
      */
     public function close(State $state, CloseReason $reason, Turn $turn): Advance
@@ -181,6 +190,8 @@ final readonly class Machine
                     : throw new LogicException('There is nothing to repeat at the start.');
                 $frames[] = $this->enter($next, $path);
                 $next = $this->begin($next, $turn);
+            } elseif ($next instanceof Pass) {
+                return new Advance(null, new State($frames === [] ? throw new LogicException('Nothing to pass.') : $frames), isPassed: true);
             } elseif ($next instanceof Back) {
                 $back = $this->last($frames)->back();
 
@@ -194,6 +205,12 @@ final readonly class Machine
                 array_pop($frames);
 
                 if ($frames === []) {
+                    $option = $next->message()->options[0] ?? null;
+
+                    if ($option !== null) {
+                        throw new DeadOptionException($next::class, $option->label, 'an answer to the last words');
+                    }
+
                     return new Advance($next->message(), null, $next, CloseReason::Finished);
                 }
 
