@@ -7,6 +7,7 @@ namespace EugeneErg\Dialogs\Internal;
 use BackedEnum;
 use DateInterval;
 use DateTimeImmutable;
+use EugeneErg\Dialogs\Attributes\ExactAnswer;
 use EugeneErg\Dialogs\Attributes\RemindAfter;
 use EugeneErg\Dialogs\Attributes\Result;
 use EugeneErg\Dialogs\Attributes\Scenario;
@@ -298,6 +299,10 @@ final class Compiler
         }
 
         $this->checkReminders($blueprint, $step, $reflection);
+
+        if ($reflection->getAttributes(ExactAnswer::class) !== [] && in_array('string', $blueprint->inputs($step), true)) {
+            $this->problems[] = sprintf('%s: %s wants an exact answer, and the scenario takes any text', $blueprint->class, $step);
+        }
     }
 
     /**

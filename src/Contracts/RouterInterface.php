@@ -8,7 +8,8 @@ use EugeneErg\Dialogs\Incoming;
 use EugeneErg\Dialogs\Routing\Open;
 
 /**
- * What a message of a person begins. It is called inside the transaction, with the chat locked: no network here.
+ * What a message of a person begins. It is called inside the transaction, with the chat locked: no network here. It may be
+ * called twice for one message, and must only decide, not do.
  */
 interface RouterInterface
 {

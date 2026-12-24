@@ -8,7 +8,6 @@ use DateTimeImmutable;
 use EugeneErg\Dialogs\Attributes\Result;
 use EugeneErg\Dialogs\Attributes\Scenario;
 use EugeneErg\Dialogs\Attributes\Step;
-use EugeneErg\Dialogs\Contracts\ParsedInterface;
 use EugeneErg\Dialogs\Contracts\ResultInterface;
 use EugeneErg\Dialogs\Contracts\StepInterface;
 use EugeneErg\Dialogs\Contracts\SubdialogInterface;
@@ -23,13 +22,12 @@ use EugeneErg\Dialogs\Testing\Talk;
 use EugeneErg\Dialogs\Tests\Support\Cancel\Cancelled;
 use EugeneErg\Dialogs\Tests\Support\Cancel\CancelScenario;
 use EugeneErg\Dialogs\Tests\Support\Cancel\CancelStart;
+use EugeneErg\Dialogs\Tests\Support\Email;
 use EugeneErg\Dialogs\Transition\Back;
 use EugeneErg\Dialogs\Transition\Repeat;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
-
-use const FILTER_VALIDATE_EMAIL;
 
 /**
  * A profile asks a name, an address by a scenario of its own, and an age. "back" and "support" work at any question.
@@ -352,18 +350,6 @@ final readonly class Helped implements ResultInterface
     public function message(): Message|null
     {
         return null;
-    }
-}
-
-final readonly class Email implements ParsedInterface
-{
-    public function __construct(public string $value)
-    {
-    }
-
-    public static function parse(string $text): static|null
-    {
-        return filter_var($text, FILTER_VALIDATE_EMAIL) === false ? null : new self($text);
     }
 }
 

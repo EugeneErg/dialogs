@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Dialogs\Internal;
 
+use EugeneErg\Dialogs\Attributes\ExactAnswer;
 use EugeneErg\Dialogs\CloseReason;
 use EugeneErg\Dialogs\Contracts\ResultInterface;
 use EugeneErg\Dialogs\Contracts\StepInterface;
@@ -16,12 +17,14 @@ use EugeneErg\Dialogs\Input\Text;
 use EugeneErg\Dialogs\Input\Unclear;
 use EugeneErg\Dialogs\Input\Unfinished;
 use EugeneErg\Dialogs\Message\Option;
+use EugeneErg\Dialogs\Question;
 use EugeneErg\Dialogs\Scenarios;
 use EugeneErg\Dialogs\Transition\Back;
 use EugeneErg\Dialogs\Transition\Pass;
 use EugeneErg\Dialogs\Transition\Repeat;
 use EugeneErg\Dialogs\Turn;
 use LogicException;
+use ReflectionClass;
 
 use function array_slice;
 use function count;
@@ -59,6 +62,55 @@ final readonly class Machine
         }
 
         return $this->unclear($state, $option->label, $turn);
+    }
+
+    /**
+     * What to ask an interpreter about a message.
+     *
+     * @param list<object> $parts
+     *
+     * @return Question|null null when the message is an answer by itself, or the step wants no guesses
+     */
+    public function unclearQuestion(State $state, array $parts, string $text): Question|null
+    {
+        $step = $state->step();
+        $inputs = $this->inputs($state);
+
+        if (trim($text) === '' || (new ReflectionClass($step))->getAttributes(ExactAnswer::class) !== []) {
+            return null;
+        }
+
+        foreach ($parts as $part) {
+            foreach ($part instanceof Text ? [] : $inputs as $input) {
+                if ($part instanceof $input) {
+                    return null;
+                }
+            }
+        }
+
+        return Answers::fromText($text, $inputs, $step->message()->options) === null ? $this->question($state) : null;
+    }
+
+    public function isAnswer(State $state, string $text): bool
+    {
+        return Answers::fromText($text, $this->inputs($state), $state->step()->message()->options) !== null;
+    }
+
+    /**
+     * @return Question|null null when nothing written can be an answer
+     */
+    public function question(State $state): Question|null
+    {
+        $step = $state->step();
+        $message = $step->message();
+        $schema = Schemas::of($this->inputs($state), $message->options);
+
+        return $schema === null ? null : new Question(
+            (string) array_search($step::class, $this->scenarios->catalog->steps, true),
+            $message->plain(),
+            array_map(static fn (Option $option): string => $option->label, $message->options),
+            $schema,
+        );
     }
 
     /**
