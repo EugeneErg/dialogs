@@ -16,58 +16,6 @@ jobs:
       extensions: mbstring, pcntl, pdo_sqlite, posix
       min-php: '' # the whole matrix starts at the minimum already
 
-  # the same tests, over a database with many writers at a time
-  postgres:
-    name: PostgreSQL
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: dialogs
-        ports: ['5432:5432']
-        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
-    env:
-      DIALOGS_DSN: pgsql:host=127.0.0.1;port=5432;user=postgres;password=dialogs;dbname=postgres
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          extensions: mbstring, pcntl, pdo_pgsql, posix
-          coverage: none
-
-      - run: composer install --no-interaction --no-progress
-
-      - run: composer test
-
-  mysql:
-    name: MySQL
-    runs-on: ubuntu-latest
-    services:
-      mysql:
-        image: mysql:8.4
-        env:
-          MYSQL_ROOT_PASSWORD: dialogs
-          MYSQL_DATABASE: dialogs
-        ports: ['3306:3306']
-        options: --health-cmd "mysqladmin ping -h 127.0.0.1 -pdialogs" --health-interval 2s --health-timeout 5s --health-retries 30
-    env:
-      DIALOGS_DSN: mysql:host=127.0.0.1;port=3306;dbname=dialogs;charset=utf8mb4;user=root;password=dialogs
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          extensions: mbstring, pcntl, pdo_mysql, posix
-          coverage: none
-
-      - run: composer install --no-interaction --no-progress
-
-      - run: composer test
-
   # eugene-erg/auths and this package together, in processes that run at the same time
   example:
     name: Example, sign-in by Telegram

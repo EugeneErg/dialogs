@@ -8,6 +8,9 @@ use DateTimeImmutable;
 use DateTimeZone;
 use EugeneErg\Dialogs\Channel\Reason;
 use EugeneErg\Dialogs\Chat;
+use EugeneErg\Dialogs\Contracts\ForgetInterface;
+use EugeneErg\Dialogs\Contracts\OutboxStorageInterface;
+use EugeneErg\Dialogs\Contracts\StorageInterface;
 use EugeneErg\Dialogs\Storage\DialogRecord;
 use EugeneErg\Dialogs\Storage\EditRecord;
 use EugeneErg\Dialogs\Storage\InvitationRecord;
@@ -20,25 +23,32 @@ use function is_int;
 use function is_string;
 
 /**
- * By hand, for the tests that need no server. PostgreSQL and MySQL are in DatabaseStorage.
+ * Our tests need some storage; yours is checked by Testing\StoragePromises.
  */
-final readonly class SqliteStorage implements TestStorageInterface
+final readonly class SqliteStorage implements ForgetInterface, OutboxStorageInterface, StorageInterface
 {
     private const string TIME = 'Y-m-d H:i:s.u';
 
-    public function __construct(private PDO $pdo)
+    private function __construct(public PDO $pdo)
     {
+    }
+
+    public static function connect(string $file): self
+    {
+        $pdo = new PDO('sqlite:' . $file);
+        $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $pdo->exec('PRAGMA busy_timeout = 10000');
+
+        return new self($pdo);
     }
 
-    public function pdo(): PDO
+    /**
+     * With empty tables.
+     */
+    public static function create(string $file): self
     {
-        return $this->pdo;
-    }
-
-    public function createTables(): void
-    {
-        $this->pdo->exec(<<<'SQL'
+        $storage = self::connect($file);
+        $storage->pdo->exec(<<<'SQL'
             DROP TABLE IF EXISTS events;
             DROP TABLE IF EXISTS dialogs;
             DROP TABLE IF EXISTS messages;
@@ -74,6 +84,8 @@ final readonly class SqliteStorage implements TestStorageInterface
             );
             CREATE INDEX sent_of_message ON sent (message_id, part);
             SQL);
+
+        return $storage;
     }
 
     public function atomically(Chat $chat, callable $work): mixed

@@ -8,8 +8,7 @@ use EugeneErg\Dialogs\Contracts\ForgetInterface;
 use EugeneErg\Dialogs\Contracts\OutboxStorageInterface;
 use EugeneErg\Dialogs\Contracts\StorageInterface;
 use EugeneErg\Dialogs\Testing\StoragePromises;
-use EugeneErg\Dialogs\Tests\Support\Storages;
-use EugeneErg\Dialogs\Tests\Support\TestStorageInterface;
+use EugeneErg\Dialogs\Tests\Support\SqliteStorage;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -21,12 +20,12 @@ final class StoragePromisesTest extends TestCase
 
     private string $file;
 
-    private TestStorageInterface $storage;
+    private SqliteStorage $storage;
 
     protected function setUp(): void
     {
         $this->file = (string) tempnam(sys_get_temp_dir(), 'dialogs');
-        $this->storage = Storages::create($this->file);
+        $this->storage = SqliteStorage::create($this->file);
     }
 
     protected function tearDown(): void
@@ -46,7 +45,7 @@ final class StoragePromisesTest extends TestCase
 
     protected function outboxOfAnotherProcess(): OutboxStorageInterface
     {
-        return Storages::connect($this->file);
+        return SqliteStorage::connect($this->file);
     }
 
     protected function cleaner(): ForgetInterface
@@ -56,6 +55,6 @@ final class StoragePromisesTest extends TestCase
 
     protected function storageOfAnotherProcess(): StorageInterface
     {
-        return Storages::connect($this->file);
+        return SqliteStorage::connect($this->file);
     }
 }

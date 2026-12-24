@@ -29,9 +29,8 @@ On a server use HTTPS and a webhook in place of `bin/bot.php`: call `setWebhook`
   written by the one who may be cheating.
 - Groups are ignored: there anybody could press the button.
 - The question is over together with its code: after ten minutes of silence the bot says so and takes the buttons away.
-- [SqliteDialogs](src/SqliteDialogs.php) shows what a storage must do. SQLite has one writer at a time; in PostgreSQL
-  lock the chat, `pg_advisory_xact_lock`, and take messages with `FOR UPDATE SKIP LOCKED`:
-  [the storage of our own tests](../../tests/Support/DatabaseStorage.php) does both.
+- [SqliteDialogs](src/SqliteDialogs.php) shows what a storage must do. SQLite has one writer at a time;
+  another database needs a lock of the chat. Check yours by `Testing\StoragePromises`.
 - [TelegramChannel](src/Telegram/TelegramChannel.php) knows nothing of signing in. It is enough for texts and buttons;
   files and groups are not there.
 - [StepsTest](tests/StepsTest.php) fails when a change of a step would break the dialogs that have begun.

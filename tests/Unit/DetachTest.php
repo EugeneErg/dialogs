@@ -18,8 +18,7 @@ use EugeneErg\Dialogs\Tests\Support\Detach\DetachScenario;
 use EugeneErg\Dialogs\Tests\Support\Detach\DetachStart;
 use EugeneErg\Dialogs\Tests\Support\FakeChannel;
 use EugeneErg\Dialogs\Tests\Support\MovingClock;
-use EugeneErg\Dialogs\Tests\Support\Storages;
-use EugeneErg\Dialogs\Tests\Support\TestStorageInterface;
+use EugeneErg\Dialogs\Tests\Support\SqliteStorage;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -37,7 +36,7 @@ final class DetachTest extends TestCase
 
     private string $file;
 
-    private TestStorageInterface $storage;
+    private SqliteStorage $storage;
 
     private Detachments $detachments;
 
@@ -60,8 +59,8 @@ final class DetachTest extends TestCase
     protected function setUp(): void
     {
         $this->file = (string) tempnam(sys_get_temp_dir(), 'dialogs');
-        $this->storage = Storages::create($this->file);
-        $this->detachments = new Detachments($this->storage->pdo());
+        $this->storage = SqliteStorage::create($this->file);
+        $this->detachments = new Detachments($this->storage->pdo);
         $this->detachments->createTable();
         $this->clock = new MovingClock();
         $this->channels = ['telegram' => new FakeChannel(), 'whatsapp' => new FakeChannel(), 'sms' => FakeChannel::poor()];
@@ -148,8 +147,8 @@ final class DetachTest extends TestCase
 
             if ($child === 0) {
                 try {
-                    $this->storage = Storages::connect($this->file);
-                    $this->detachments = new Detachments($this->storage->pdo());
+                    $this->storage = SqliteStorage::connect($this->file);
+                    $this->detachments = new Detachments($this->storage->pdo);
                     usleep((int) max(0, ($begin - microtime(true)) * 1_000_000));
                     $this->engine()->receive(new Incoming(new Chat($channel, '7'), 'e', '7', $this->clock->now(), button: $mark));
                 } finally {
