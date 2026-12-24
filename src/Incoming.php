@@ -1,0 +1,42 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Dialogs;
+
+use DateTimeImmutable;
+use EugeneErg\Dialogs\Input\Text;
+
+/**
+ * What a person has done in a messenger: written, or pressed a button.
+ */
+final readonly class Incoming
+{
+    /**
+     * @param string $eventId of the event in the messenger: one that comes twice is handled once
+     * @param string $person the id of the person in the messenger: in a group they are many
+     * @param DateTimeImmutable $sentAt when the person did it, not when it has come to us
+     * @param list<object> $parts Text and the like; a channel and an application may have parts of their own
+     * @param string|null $button the mark of the pressed button, as it was given to the channel
+     */
+    public function __construct(
+        public Chat $chat,
+        public string $eventId,
+        public string $person,
+        public DateTimeImmutable $sentAt,
+        public array $parts = [],
+        public string|null $button = null,
+    ) {
+    }
+
+    public function text(): string|null
+    {
+        foreach ($this->parts as $part) {
+            if ($part instanceof Text) {
+                return $part->value;
+            }
+        }
+
+        return null;
+    }
+}

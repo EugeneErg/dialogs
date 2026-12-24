@@ -1,0 +1,43 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Dialogs\Tests\Unit\Testing;
+
+use EugeneErg\Dialogs\Contracts\StorageInterface;
+use EugeneErg\Dialogs\Testing\StoragePromises;
+use EugeneErg\Dialogs\Tests\Support\SqlStorage;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * @internal
+ */
+final class StoragePromisesTest extends TestCase
+{
+    use StoragePromises;
+
+    private string $file;
+
+    private SqlStorage $storage;
+
+    protected function setUp(): void
+    {
+        $this->file = (string) tempnam(sys_get_temp_dir(), 'dialogs');
+        $this->storage = SqlStorage::create($this->file);
+    }
+
+    protected function tearDown(): void
+    {
+        unlink($this->file);
+    }
+
+    protected function storage(): StorageInterface
+    {
+        return $this->storage;
+    }
+
+    protected function storageOfAnotherProcess(): StorageInterface
+    {
+        return SqlStorage::connect($this->file);
+    }
+}

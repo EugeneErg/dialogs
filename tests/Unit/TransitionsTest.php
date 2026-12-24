@@ -19,6 +19,9 @@ use EugeneErg\Dialogs\Input\Unclear;
 use EugeneErg\Dialogs\Message\Message;
 use EugeneErg\Dialogs\Message\Option;
 use EugeneErg\Dialogs\Testing\Talk;
+use EugeneErg\Dialogs\Tests\Support\Cancel\Cancelled;
+use EugeneErg\Dialogs\Tests\Support\Cancel\CancelScenario;
+use EugeneErg\Dialogs\Tests\Support\Cancel\CancelStart;
 use EugeneErg\Dialogs\Transition\Back;
 use EugeneErg\Dialogs\Transition\Repeat;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -186,10 +189,6 @@ final readonly class SupportStart
 {
 }
 
-final readonly class CancelStart
-{
-}
-
 final readonly class PingStart
 {
 }
@@ -329,15 +328,6 @@ final readonly class Helped implements ResultInterface
     }
 }
 
-#[Result('cancelled')]
-final readonly class Cancelled implements ResultInterface
-{
-    public function message(): Message
-    {
-        return Message::text('Cancelled');
-    }
-}
-
 final readonly class Email implements ParsedInterface
 {
     public function __construct(public string $value)
@@ -433,15 +423,6 @@ final readonly class SupportScenario
     public function topic(AskTopic $step, Choice $topic): Helped
     {
         return new Helped($topic->value);
-    }
-}
-
-#[Scenario('cancel')]
-final readonly class CancelScenario
-{
-    public function start(CancelStart $start): Cancelled
-    {
-        return new Cancelled();
     }
 }
 

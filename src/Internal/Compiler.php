@@ -18,8 +18,10 @@ use EugeneErg\Dialogs\Exceptions\InvalidScenariosException;
 use EugeneErg\Dialogs\Input\Silence;
 use EugeneErg\Dialogs\Transition\Back;
 use EugeneErg\Dialogs\Transition\Repeat;
+use EugeneErg\Dialogs\Turn;
 use ReflectionClass;
 use ReflectionMethod;
+use ReflectionParameter;
 use Throwable;
 
 use function count;
@@ -97,7 +99,7 @@ final class Compiler
             }
 
             $where = sprintf('%s::%s()', $class, $method->getName());
-            $parameters = $method->getParameters();
+            $parameters = $this->withoutTurn($method->getParameters());
             $from = Types::of(($parameters[0] ?? null)?->getType());
             $targets = Types::of($method->getReturnType());
 
@@ -112,7 +114,7 @@ final class Compiler
             if (!$this->isStep($from[0])) {
                 if ($start !== null || count($from) > 1 || count($parameters) > 1 || !class_exists($from[0])) {
                     $this->problems[] = $start === null
-                        ? sprintf('%s: a start is one class, and the method takes nothing else', $where)
+                        ? sprintf('%s: a start is one class, and the method takes nothing else but Turn', $where)
                         : sprintf('%s: the scenario already starts by %s()', $where, $start[1]);
                 } else {
                     $start = [$from[0], $method->getName()];
@@ -124,7 +126,7 @@ final class Compiler
             $inputs = Types::of(($parameters[1] ?? null)?->getType());
 
             if ($inputs === [] || count($parameters) > 2) {
-                $this->problems[] = sprintf('%s must take a step and one input with a type', $where);
+                $this->problems[] = sprintf('%s must take a step, one input with a type and, if it needs, Turn', $where);
 
                 continue;
             }
@@ -167,6 +169,18 @@ final class Compiler
         array_push($this->problems, ...Records::problems($start[0]));
         $this->starts[$start[0]] = $class;
         $this->blueprints[$class] = new Blueprint($class, $name, $start[0], $start[1], $methods, $returns);
+    }
+
+    /**
+     * @param list<ReflectionParameter> $parameters
+     *
+     * @return list<ReflectionParameter>
+     */
+    private function withoutTurn(array $parameters): array
+    {
+        $last = array_pop($parameters);
+
+        return $last === null || Types::of($last->getType()) === [Turn::class] ? $parameters : [...$parameters, $last];
     }
 
     /**

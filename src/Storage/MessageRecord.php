@@ -1,0 +1,31 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Dialogs\Storage;
+
+use DateTimeImmutable;
+use EugeneErg\Dialogs\Chat;
+
+/**
+ * What is said to a person, as it is stored.
+ */
+final readonly class MessageRecord
+{
+    /**
+     * @param string $id up to 24 letters and digits, cannot be guessed: marks of buttons are made of it
+     * @param int $number of the question in the dialog
+     * @param string $name of the step or the result that says it
+     * @param string $content JSON
+     */
+    public function __construct(
+        public string $id,
+        public Chat $chat,
+        public string $dialogId,
+        public int $number,
+        public string $name,
+        public string $content,
+        public DateTimeImmutable $createdAt,
+    ) {
+    }
+}

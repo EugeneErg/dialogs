@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace EugeneErg\Dialogs\Internal;
 
 use EugeneErg\Dialogs\Contracts\ResultInterface;
+use EugeneErg\Dialogs\Contracts\StepInterface;
 use EugeneErg\Dialogs\Message\Message;
+use LogicException;
 
 /**
  * What an input has led to: a question and the state that waits for its answer, or a result.
@@ -19,5 +21,18 @@ final readonly class Advance
         public State|null $state,
         public ResultInterface|null $result = null,
     ) {
+    }
+
+    public function step(): StepInterface
+    {
+        return $this->state?->step() ?? throw new LogicException('The dialog is over.');
+    }
+
+    /**
+     * False when the same question is asked again.
+     */
+    public function isMoveFrom(State $state): bool
+    {
+        return $this->state?->frames !== $state->frames;
     }
 }
