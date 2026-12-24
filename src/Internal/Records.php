@@ -8,6 +8,7 @@ use BackedEnum;
 use DateTimeImmutable;
 use DateTimeZone;
 use EugeneErg\Dialogs\Attributes\Items;
+use EugeneErg\Dialogs\Contracts\UpgradeInterface;
 use EugeneErg\Dialogs\Exceptions\DataException;
 use ReflectionClass;
 use ReflectionParameter;
@@ -118,6 +119,10 @@ final readonly class Records
         $reflection = new ReflectionClass($class);
         $arguments = [];
 
+        if (is_a($class, UpgradeInterface::class, true)) {
+            $data = self::upgrade($class, $data);
+        }
+
         foreach ($reflection->getConstructor()?->getParameters() ?? [] as $parameter) {
             $name = $parameter->getName();
             $where = sprintf('%s::$%s', $class, $name);
@@ -134,6 +139,30 @@ final readonly class Records
         } catch (Throwable $exception) {
             throw new DataException(
                 sprintf('%s does not accept its stored data: %s', $class, $exception->getMessage()),
+                previous: $exception,
+            );
+        }
+    }
+
+    /**
+     * @param class-string<UpgradeInterface> $class
+     * @param array<mixed> $data
+     *
+     * @return array<string, mixed>
+     */
+    private static function upgrade(string $class, array $data): array
+    {
+        $fields = [];
+
+        foreach ($data as $name => $value) {
+            $fields[(string) $name] = $value;
+        }
+
+        try {
+            return $class::upgrade($fields);
+        } catch (Throwable $exception) {
+            throw new DataException(
+                sprintf('%s cannot upgrade its stored data: %s', $class, $exception->getMessage()),
                 previous: $exception,
             );
         }

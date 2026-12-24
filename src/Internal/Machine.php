@@ -176,13 +176,17 @@ final readonly class Machine
         $note = '';
         $path = [];
 
+        $through = [];
+
         while (true) {
+            $through[] = $next::class;
+
             if ($next instanceof Repeat) {
                 $note = $next->note === '' ? $note : $next->note;
                 $step = $this->last($frames)->step;
 
                 if ($step instanceof StepInterface) {
-                    return $this->ask($frames, $step, $note);
+                    return $this->ask($frames, $step, $note, $through);
                 }
 
                 $next = $step instanceof SubdialogInterface
@@ -211,7 +215,7 @@ final readonly class Machine
                         throw new DeadOptionException($next::class, $option->label, 'an answer to the last words');
                     }
 
-                    return new Advance($next->message(), null, $next, CloseReason::Finished);
+                    return new Advance($next->message(), null, $next, CloseReason::Finished, through: $through);
                 }
 
                 $next = $this->answer($this->last($frames), $next::class, $next, $turn);
@@ -227,8 +231,9 @@ final readonly class Machine
 
     /**
      * @param list<Frame> $frames
+     * @param list<class-string> $through
      */
-    private function ask(array $frames, StepInterface $step, string $note): Advance
+    private function ask(array $frames, StepInterface $step, string $note, array $through): Advance
     {
         $message = $step->message();
         $state = $frames === [] ? throw new LogicException('The dialog has not started.') : new State($frames);
@@ -240,7 +245,7 @@ final readonly class Machine
             }
         }
 
-        return new Advance($message->withNote($note), $state);
+        return new Advance($message->withNote($note), $state, through: $through);
     }
 
     /**
