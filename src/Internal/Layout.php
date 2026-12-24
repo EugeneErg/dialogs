@@ -205,7 +205,10 @@ final readonly class Layout
             foreach (["\n\n", "\n", ' '] as $separator) {
                 $place = mb_strrpos(mb_substr($text, 0, $cut + mb_strlen($separator)), $separator);
 
-                if ($place !== false && trim(mb_substr($text, 0, $place)) !== '') {
+                // a heading must not go by itself because there is an empty line after it
+                $isEnough = $separator === ' ' || $place >= intdiv($cut, 4);
+
+                if ($place !== false && $isEnough && trim(mb_substr($text, 0, $place)) !== '') {
                     $cut = $place;
 
                     break;

@@ -141,7 +141,9 @@ final class LayoutTest extends TestCase
     {
         yield 'exactly' => [str_repeat('a', 20), [str_repeat('a', 20)]];
 
-        yield 'paragraphs before lines' => ["one\n\ntwo\nthree four five", ['one', "two\nthree four five"]];
+        yield 'paragraphs before lines' => ["one two\n\nthree\nfour five six", ['one two', "three\nfour five six"]];
+
+        yield 'a heading does not go by itself' => ["one\n\ntwo three four five", ["one\n\ntwo three four", 'five']];
 
         yield 'lines before words' => ["one two\nthree four five", ['one two', 'three four five']];
 
