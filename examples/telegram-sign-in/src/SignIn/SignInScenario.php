@@ -6,63 +6,45 @@ namespace Example\SignIn;
 
 use EugeneErg\Auths\Inbound\InboundCode;
 use EugeneErg\Auths\ValueObjects\ChannelAddress;
-use EugeneErg\Dialogs\Chat;
-use EugeneErg\Dialogs\Scenario\Ask;
-use EugeneErg\Dialogs\Scenario\Finish;
-use EugeneErg\Dialogs\Scenario\ScenarioInterface;
-use EugeneErg\Dialogs\Scenario\Transition;
-use EugeneErg\Dialogs\Scenario\Turn;
-
-use function is_string;
+use EugeneErg\Dialogs\Attributes\Scenario;
+use EugeneErg\Dialogs\Input\Silence;
+use EugeneErg\Dialogs\Turn;
 
 /**
  * The bridge: the only class that knows both packages.
  */
-final readonly class SignInScenario implements ScenarioInterface
+#[Scenario('sign-in')]
+final readonly class SignInScenario
 {
-    public function __construct(private InboundCode $codes)
-    {
+    public function __construct(
+        private InboundCode $codes,
+        private string $site,
+    ) {
     }
 
-    public static function steps(): array
+    public function start(Confirm $start): Answered|AskConsent
     {
-        return ['confirm' => AskConfirmation::class, 'say' => Say::class];
-    }
-
-    public function start(Chat $chat, array $context): Transition
-    {
-        $code = is_string($context['code'] ?? null) ? $context['code'] : '';
-        $pending = $this->codes->find($code);
+        $pending = $this->codes->find($start->code);
 
         return $pending === null
-            ? $this->finish(Answer::Unknown)
-            : new Ask(new AskConfirmation($code, $pending->origin ?? ''));
+            ? new Answered(Answer::Unknown)
+            : new AskConsent($start->code, $this->site, $pending->origin ?? 'an unknown place');
     }
 
-    public function answer(Turn $turn): Transition
+    /**
+     * It is the person who has pressed the button that signs in, whoever the chat belongs to.
+     */
+    public function answer(AskConsent $step, Consent $consent, Turn $turn): Answered
     {
-        $step = $turn->step;
-
-        if (!$step instanceof AskConfirmation) {
-            return $this->finish(Answer::Unknown);
-        }
-
-        $sender = $turn->message->data['sender'] ?? null;
-
-        return match ($turn->message->data['button'] ?? null) {
-            'yes' => $this->finish(
-                is_string($sender) && $this->codes->approve($step->code, new ChannelAddress($sender))
-                    ? Answer::Approved
-                    : Answer::Unknown,
-            ),
-            'no' => $this->finish(Answer::Declined),
-            // a text is no consent: ask again
-            default => new Ask($step),
-        };
+        return new Answered(match (true) {
+            $consent === Consent::No => Answer::Declined,
+            $turn->person !== null && $this->codes->approve($step->code, new ChannelAddress($turn->person)) => Answer::Approved,
+            default => Answer::Unknown,
+        });
     }
 
-    private function finish(Answer $answer): Finish
+    public function silence(AskConsent $step, Silence $silence): Answered
     {
-        return new Finish(['answer' => $answer->value], new Say($answer));
+        return new Answered(Answer::Unknown);
     }
 }

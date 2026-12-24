@@ -1,0 +1,43 @@
+{
+    "sign-in": {
+        "start": {
+            "sign-in": [
+                {
+                    "code": {
+                        "type": "string"
+                    }
+                }
+            ]
+        },
+        "step": {
+            "sign-in.consent": [
+                {
+                    "code": {
+                        "type": "string"
+                    },
+                    "site": {
+                        "type": "string"
+                    },
+                    "origin": {
+                        "type": "string"
+                    }
+                }
+            ]
+        },
+        "result": {
+            "sign-in.answered": [
+                {
+                    "answer": {
+                        "type": {
+                            "enum": [
+                                "approved",
+                                "declined",
+                                "unknown"
+                            ]
+                        }
+                    }
+                }
+            ]
+        }
+    }
+}

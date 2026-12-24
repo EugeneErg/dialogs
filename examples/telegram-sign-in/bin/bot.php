@@ -18,12 +18,19 @@ while (connection_status() === CONNECTION_NORMAL) {
 
         foreach (is_array($updates) ? $updates : [] as $update) {
             if (is_array($update) && is_int($update['update_id'] ?? null)) {
-                $app->handleUpdate($update);
+                $outcome = $app->handleUpdate($update);
+
+                if ($outcome?->exception !== null) {
+                    fwrite(STDERR, $outcome->exception->getMessage() . "\n");
+                }
+
                 $offset = $update['update_id'] + 1;
             }
         }
 
-        $app->deliver();
+        foreach ($app->everyMinute() as $exception) {
+            fwrite(STDERR, $exception->getMessage() . "\n");
+        }
     } catch (Throwable $exception) {
         fwrite(STDERR, $exception->getMessage() . "\n");
         sleep(3);

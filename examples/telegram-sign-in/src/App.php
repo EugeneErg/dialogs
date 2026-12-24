@@ -13,16 +13,16 @@ use EugeneErg\Auths\ValueObjects\Action;
 use EugeneErg\Auths\ValueObjects\ProviderType;
 use EugeneErg\Auths\ValueObjects\UserId;
 use EugeneErg\Dialogs\Engine;
-use EugeneErg\Dialogs\Outbox\Outbox;
+use EugeneErg\Dialogs\Outbox;
 use EugeneErg\Dialogs\Outcome;
-use EugeneErg\Dialogs\Scenario\Scenarios;
+use EugeneErg\Dialogs\Scenarios;
 use Example\SignIn\Router;
 use Example\SignIn\SignInScenario;
 use Example\Telegram\TelegramApiInterface;
 use Example\Telegram\TelegramChannel;
-use Example\Telegram\TelegramException;
 use Example\Telegram\UpdateParser;
 use Psr\Clock\ClockInterface;
+use Throwable;
 
 final readonly class App
 {
@@ -38,7 +38,7 @@ final readonly class App
 
     public function __construct(
         Database $database,
-        private TelegramApiInterface $telegram,
+        TelegramApiInterface $telegram,
         private ClockInterface $clock,
         string $site,
     ) {
@@ -47,12 +47,16 @@ final readonly class App
         $this->identities = new Identities(new SqliteIdentities($database), $clock);
 
         $dialogs = new SqliteDialogs($database);
-        $scenarios = new Scenarios(['sign-in' => new SignInScenario($this->codes)]);
-        $this->engine = new Engine($scenarios, $dialogs, new Router(), $clock);
+        $scenarios = new Scenarios(
+            [SignInScenario::class],
+            // a container of a framework would be here
+            fn (): object => new SignInScenario($this->codes, $site),
+        );
+        $this->engine = new Engine($scenarios, $dialogs, $clock, new Router());
         $this->outbox = new Outbox(
+            $this->engine,
             $dialogs,
-            $scenarios,
-            ['telegram' => new TelegramChannel($telegram, $site)],
+            ['telegram' => new TelegramChannel($telegram, $clock)],
             $clock,
         );
     }
@@ -106,24 +110,20 @@ final readonly class App
         }
 
         $outcome = $this->engine->receive($message);
-        $this->outbox->deliver($message->chat);
-
-        if (isset($message->data['press'])) {
-            try {
-                $this->telegram->call('answerCallbackQuery', ['callback_query_id' => $message->data['press']]);
-            } catch (TelegramException) {
-                // it only stops the spinner on the button, and fails for an old press
-            }
-        }
+        $this->outbox->answer($message);
 
         return $outcome;
     }
 
     /**
-     * Sends what a failure has left. Call it every minute.
+     * Hears those who are silent, and sends what a failure has left. Call it every minute.
+     *
+     * @return list<Throwable> for a log: what has failed will be tried again
      */
-    public function deliver(): int
+    public function everyMinute(): array
     {
-        return $this->outbox->deliver();
+        $silent = $this->engine->tick();
+
+        return [...$silent->exceptions, ...$this->outbox->deliver()->exceptions];
     }
 }

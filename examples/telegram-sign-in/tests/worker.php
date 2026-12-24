@@ -12,7 +12,7 @@ require __DIR__ . '/../vendor/autoload.php';
 
 $arguments = $_SERVER['argv'] ?? null;
 $file = is_array($arguments) ? $arguments[1] ?? null : null;
-$telegram = new FakeTelegram();
+$telegram = new FakeTelegram((int) getmypid() * 1000);
 $app = new App(new Database(is_string($file) ? $file : ''), $telegram, new SystemClock(), 'shop.example');
 
 for ($id = 1; $id <= 20; ++$id) {
@@ -25,5 +25,5 @@ for ($id = 1; $id <= 20; ++$id) {
     echo $outcome?->status === OutcomeStatus::Duplicate ? 'D' : 'F';
 }
 
-$app->deliver();
+$app->everyMinute();
 echo ' ', count($telegram->texts());

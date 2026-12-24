@@ -6,8 +6,6 @@ namespace Example;
 
 use DateTimeImmutable;
 
-use const JSON_THROW_ON_ERROR;
-
 final readonly class Row
 {
     /**
@@ -27,17 +25,13 @@ final readonly class Row
         return $this->values[$name] === null ? null : $this->string($name);
     }
 
+    public function int(string $name): int
+    {
+        return (int) $this->values[$name];
+    }
+
     public function time(string $name): DateTimeImmutable
     {
         return new DateTimeImmutable('@' . $this->string($name));
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    public function json(string $name): array
-    {
-        /** @var array<string, mixed> */
-        return json_decode($this->string($name), true, flags: JSON_THROW_ON_ERROR);
     }
 }

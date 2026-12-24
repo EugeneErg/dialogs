@@ -7,6 +7,7 @@ namespace Example\Telegram;
 use SensitiveParameter;
 
 use function is_array;
+use function is_int;
 use function is_string;
 
 use const CURLINFO_RESPONSE_CODE;
@@ -37,10 +38,13 @@ final readonly class HttpTelegramApi implements TelegramApiInterface
         if (!is_array($answer) || ($answer['ok'] ?? false) !== true) {
             // the address has the token: it must not get into the message
             $description = is_array($answer) ? $answer['description'] ?? null : null;
+            $parameters = is_array($answer) ? $answer['parameters'] ?? null : null;
+            $retryAfter = is_array($parameters) ? $parameters['retry_after'] ?? null : null;
 
             throw new TelegramException(
                 $method . ': ' . (is_string($description) ? $description : 'no answer'),
                 curl_getinfo($curl, CURLINFO_RESPONSE_CODE),
+                is_int($retryAfter) ? $retryAfter : null,
             );
         }
 
