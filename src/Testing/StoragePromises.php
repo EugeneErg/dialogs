@@ -469,6 +469,42 @@ trait StoragePromises
         }
     }
 
+    /**
+     * Four new people come at the same moment. They share only tables, and nobody must wait for somebody who waits for
+     * him: MySQL with its default isolation level finds deadlocks here.
+     */
+    public function testNewChatsDoNotDisturbEachOther(): void
+    {
+        $this->inFourProcesses(function (float $begin): string {
+            $storage = $this->storageOfAnotherProcess();
+            $process = (int) getmypid();
+            $this->sleepUntil($begin);
+
+            for ($talk = 1; $talk <= 20; ++$talk) {
+                // the ids do not meet those of other processes
+                $id = $process * 1000 + 2 * $talk;
+                $chat = $this->chat($talk . ' ' . $process);
+                $storage->atomically($chat, function () use ($storage, $id, $chat): void {
+                    $storage->remember($chat, 'event', $this->now());
+
+                    foreach ([$id, $id + 1] as $dialog) {
+                        $storage->saveDialog($this->dialog($dialog, chat: $chat));
+                        $storage->addMessage($this->message($dialog, chat: $chat));
+                        usleep(500);
+                    }
+                });
+            }
+
+            return '';
+        });
+
+        for ($count = 0; ($message = $this->lease()) !== null; ++$count) {
+            $this->outbox()->finish($message->id, null, $this->now());
+        }
+
+        self::assertSame(160, $count);
+    }
+
     private function invitation(int $id, int $seconds): InvitationRecord
     {
         return new InvitationRecord(hash('sha256', (string) $id), 'pizza', '{"pizza":7}', $this->moment($seconds));

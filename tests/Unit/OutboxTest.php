@@ -40,6 +40,7 @@ use EugeneErg\Dialogs\Tests\Support\Survey\SurveyStart;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Throwable;
 
 use function count;
 
@@ -247,8 +248,13 @@ final class OutboxTest extends TestCase
 
         $this->assertSame(3, $delivery->sent);
         $this->assertCount(2, $delivery->exceptions);
-        $this->assertInstanceOf(UnknownChannelException::class, $delivery->exceptions[1]);
-        $this->assertSame(['2', '3', '5'], array_column($this->channel->sent, 0));
+        // nobody promises an order between chats
+        $unknown = array_filter(
+            $delivery->exceptions,
+            static fn (Throwable $exception): bool => $exception instanceof UnknownChannelException,
+        );
+        $this->assertCount(1, $unknown);
+        $this->assertEqualsCanonicalizing(['2', '3', '5'], array_column($this->channel->sent, 0));
     }
 
     #[Test]
