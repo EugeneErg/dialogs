@@ -1,95 +1,132 @@
 # dialogs
 
-> **This page is about 0.2, the released version.** The library is being written anew for 0.3: the code in `main` is not
-> finished and works in another way. What it will be is in
-> [the specification](https://github.com/EugeneErg/dialogs/blob/main/docs/specification.md) (in Russian).
-
-Scripted dialogs with people in messengers, for PHP 8.3+: an order, a survey, a confirmation. You write the script; the
-package remembers where everybody has stopped, handles replies to earlier questions, and loses no message. It knows
-nothing of any messenger, framework or database.
+Scripted dialogs with people in messengers, for PHP 8.3+: an order, a survey, a booking, a confirmation. A scenario is a
+class whose methods are answers. The package remembers where everybody has stopped, understands which question is
+answered, sends in order and again after a failure, and hears silence. It knows nothing of any messenger, framework or
+database.
 
 ```shell
 composer require eugene-erg/dialogs
 ```
 
-Until 1.0 a minor version may change what is public.
+Until 1.0 a minor version may change what is public. 0.3 is written anew and does not read the dialogs of 0.2.
 
 ## A scenario
 
-A dialog stands on a **step**, a question with its data. An answer moves it along a **transition**: `Ask` the next step,
-`Finish`, or `SwitchTo` another scenario.
-
 ```php
-final readonly class PizzaScenario implements ScenarioInterface
+#[Scenario('pizza')]
+final readonly class PizzaScenario
 {
-    public static function steps(): array
+    public function start(PizzaStart $start): AskSize
     {
-        return ['size' => AskSize::class, 'address' => AskAddress::class, 'bye' => Bye::class];
+        return new AskSize($start->pizza);
     }
 
-    public function start(Chat $chat, array $context): Transition
+    public function size(AskSize $step, Size $size): AskAddress
     {
-        return new Ask(new AskSize());
+        return new AskAddress($step->pizza, $size);
     }
 
-    public function answer(Turn $turn): Transition
+    public function address(AskAddress $step, string $address): Ordered|Repeat
     {
-        $text = $turn->message->text ?? '';
+        return strlen($address) < 5 ? new Repeat('Is it a real address?') : new Ordered($step->pizza, $address);
+    }
 
-        if ($turn->step instanceof AskAddress) {
-            return new Finish(['size' => $turn->step->size, 'address' => $text], new Bye());
-        }
-
-        return in_array($text, ['30', '40'], true) ? new Ask(new AskAddress($text)) : new Ask(new AskSize());
+    public function silence(AskAddress|AskSize $step, Silence $silence): Abandoned
+    {
+        return new Abandoned();
     }
 }
 ```
 
-A step holds data, not a text: `ChannelInterface` makes a text and buttons out of it, its own for every messenger. The
-whole scenario is in [tests/Support/Pizza](https://github.com/EugeneErg/dialogs/tree/v0.2.0/tests/Support/Pizza); a bot that works, with a storage in SQLite and a
-channel for Telegram, is in [examples/telegram-sign-in](examples/telegram-sign-in).
+A method takes a **step** and an answer, and gives what comes next: another step, `Repeat`, `Back`, a start of another
+scenario, or a **result**, the end. The types are the whole scheme: a method that is missing, an answer nobody waits
+for, a step without a way out are found when the application starts, all at once.
+
+A step is a question and all that is known by the time it is asked:
+
+```php
+#[Step('pizza.size')]
+#[RemindAfter('PT1H')]
+final readonly class AskSize implements StepInterface
+{
+    public function __construct(public int $pizza)
+    {
+    }
+
+    public function message(): Message
+    {
+        return Message::text('What size?')->choices(...Size::cases());
+    }
+}
+```
+
+`Size` is an enum with labels. The person may press a button, write its number or its text: the method gets a `Size`.
 
 ## Running it
 
 ```php
-$scenarios = new Scenarios(['pizza' => new PizzaScenario()]);
-$engine = new Engine($scenarios, $storage, $router, $clock);
-$outbox = new Outbox($storage, $scenarios, ['telegram' => $telegram], $clock);
+$engine = new Engine(new Scenarios([PizzaScenario::class]), $storage, $clock, $router);
+$outbox = new Outbox($engine, $storage, ['telegram' => $telegram], $clock);
 
-// a webhook, once you have checked that it comes from the messenger
-$outcome = $engine->receive(new IncomingMessage(new Chat('telegram', $chatId), $messageId, $sentAt, $text, $replyTo));
-$outbox->deliver($chat);
+// a webhook
+foreach ($receiver->read($request) as $message) {
+    $outcome = $engine->receive($message);
+    $outbox->answer($message);
 
-if ($outcome->status === OutcomeStatus::Finished) {
-    $outcome->dialog->result; // ['size' => '40', 'address' => …]
+    if ($outcome->result instanceof Ordered) {
+        // …
+    }
 }
 
 // the application speaks first
-$engine->start($chat, new Start('pizza', ['source' => 'site']));
+$engine->start(new Chat('telegram', $chatId), new PizzaStart(7), $person);
 
-// every minute: sends what a failure has left
+// something has happened: the scenario has a method for OrderPaid
+$engine->signal($dialogId, new OrderPaid(7));
+
+// every minute: silence, and what a failure has left
+$engine->tick();
 $outbox->deliver();
 ```
 
-## Where a message goes
+The application gives a storage, `StorageInterface` and `OutboxStorageInterface`, and a `ChannelInterface` for each
+messenger. The channel only sends: buttons that do not fit become a numbered list, a long text goes in parts.
 
-1. It has come before: nowhere, `Duplicate`.
-2. `RouterInterface::command()` starts a scenario for it: "/order". The other dialogs of the chat are cancelled, or wait
-   if the `Start` is `parallel`.
-3. It replies to a question of an active dialog, or presses its button: to that dialog. `Turn::$isCurrent` is false when
-   the question is not the last one.
-4. To the last dialog of the chat, unless a day has passed since its question.
-5. `RouterInterface::fallback()` starts a scenario for it.
-6. Nowhere, `Ignored`.
+## Testing it
+
+```php
+Talk::with(new PizzaScenario())
+    ->start(new PizzaStart(7))
+    ->press(Size::Big)
+    ->say('Main street, 5')
+    ->assertResult(new Ordered(7, 'Main street, 5'));
+
+// presses every button, is silent, does not get messages, and finds dead ends
+$found = Explorer::of(new PizzaScenario())
+    ->answers(AskAddress::class, 'no', 'Main street, 5')
+    ->explore(new PizzaStart(7));
+```
+
+`StoragePromises` holds the tests of a storage, with four processes at the same moment. `StepsPromises` fails before you
+deploy a version that cannot read the dialogs people have begun.
+
+## What else
+
+- **Texts in the language of the person**: a `Phrase` in place of a string.
+- **A model may understand**, "the bigger one" is `Size::Big`, but only the scenario decides. `#[ExactAnswer]` keeps it
+  away from a consent, `#[Sensitive]` from a secret.
+- **Links that begin a prepared dialog**, a journal of the talk, deletion of the data of a person.
 
 ## What to know
 
-- **`DialogStorageInterface` is where correctness lives.** `atomically()` is a transaction with a lock of the chat; `(chat,
-  message id)` is unique; `lease()` gives a message to one worker only.
-- **Check your storage.** It is easy to write almost right: `Testing\DialogStoragePromises` holds the tests of what both
-  interfaces of the storage promise for PHPUnit, use the trait in a test of your own. What two processes do at the same
-  moment it cannot check: try that by yourself.
-- **A message may be sent twice, but is never lost**: when the process dies between the sending and the mark of it.
-- **`start()` and `answer()` run in the transaction.** What they write to the same database is saved with the dialog. Do
-  what cannot be undone after `receive()`, by the result.
-- **Names of steps live as long as dialogs on them.** Keep an old step in `steps()` until its dialogs are over.
+- **A message may come twice, but is never lost in silence**: when the process dies between the sending and the mark
+  of it.
+- **Methods of a scenario run in the transaction.** What they write to the same database is saved with the dialog. Do
+  what is slow or cannot be undone after `receive()`, and tell the dialog by `signal()`.
+- **Names in `#[Step]` and `#[Result]` live in the database.** A class may be renamed, a name may not.
+
+The scenario is in [tests/Support/Pizza](https://github.com/EugeneErg/dialogs/tree/v0.3.0/tests/Support/Pizza), a little
+longer; a bot that works, with a storage in SQLite and a channel for Telegram, is in
+[examples/telegram-sign-in](examples/telegram-sign-in). Why it is made so is in
+[the specification](https://github.com/EugeneErg/dialogs/blob/main/docs/specification.md) (in Russian).

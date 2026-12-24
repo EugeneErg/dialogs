@@ -28,7 +28,11 @@ if ($path === '/telegram' && $isPost) {
     }
 
     $update = json_decode((string) file_get_contents('php://input'), true);
-    $app->handleUpdate(is_array($update) ? $update : []);
+    $outcome = $app->handleUpdate(is_array($update) ? $update : []);
+
+    if ($outcome?->exception !== null) {
+        error_log($outcome->exception->getMessage());
+    }
 
     exit;
 }

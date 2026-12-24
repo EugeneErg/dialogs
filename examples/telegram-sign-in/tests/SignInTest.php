@@ -13,6 +13,8 @@ use Example\Telegram\TelegramException;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
+use function array_slice;
+
 use const PHP_BINARY;
 
 /**
@@ -48,19 +50,19 @@ final class SignInTest extends TestCase
         $this->assertStringContainsString('From: Chrome, 203.0.113.5', $this->telegram->texts()[0]);
         $this->assertNull($this->app->finishSignIn($first->browserToken), 'The code alone lets nobody in.');
 
-        $this->press('yes', 101);
+        $this->press('yes', 1);
         $this->assertSame('Done, go back to the site.', $this->telegram->texts()[1]);
         $user = $this->app->finishSignIn($first->browserToken);
         $this->assertNotNull($user);
 
         $second = $this->app->startSignIn('Safari, 203.0.113.6');
         $this->write(strtolower(implode('-', str_split($second->code, 4))));
-        $this->press('yes', 103);
+        $this->press('yes', 3);
         $this->assertEquals($user, $this->app->finishSignIn($second->browserToken));
 
         $third = $this->app->startSignIn('Safari, 203.0.113.7');
         $this->write('/start ' . $third->code, 8);
-        $this->press('yes', 105, 8);
+        $this->press('yes', 5, 8);
         $this->assertNotEquals($user, $this->app->finishSignIn($third->browserToken));
     }
 
@@ -69,10 +71,10 @@ final class SignInTest extends TestCase
     {
         $started = $this->app->startSignIn('Chrome, 203.0.113.5');
         $this->write('/start ' . $started->code);
-        $this->press('no', 101);
+        $this->press('no', 1);
 
         $this->assertSame('Nobody was let in.', $this->telegram->texts()[1]);
-        $this->press('yes', 101);
+        $this->press('yes', 1);
         $this->assertNull($this->app->finishSignIn($started->browserToken), 'A press after "No" changes nothing.');
     }
 
@@ -103,11 +105,48 @@ final class SignInTest extends TestCase
         $started = $this->app->startSignIn('Chrome, 203.0.113.5');
         $this->write('/start ' . $started->code);
         $this->clock->now = $this->clock->now->modify('+10 minutes');
-        $this->press('yes', 101);
+        $this->press('yes', 1);
 
         $this->assertSame(self::UNKNOWN, $this->telegram->texts()[1]);
         $this->expectException(VerificationFailedException::class);
         $this->app->finishSignIn($started->browserToken);
+    }
+
+    #[Test]
+    public function aQuestionIsOverWithItsCode(): void
+    {
+        $started = $this->app->startSignIn('Chrome, 203.0.113.5');
+        $this->write('/start ' . $started->code);
+        $this->clock->now = $this->clock->now->modify('+10 minutes');
+        $this->app->everyMinute();
+
+        $this->assertSame(self::UNKNOWN, $this->telegram->texts()[1]);
+        $this->assertSame(['editMessageText'], $this->methods(2), 'the buttons are gone');
+        $this->press('yes', 1);
+        $this->assertCount(2, $this->telegram->texts());
+        $this->assertSame(['editMessageText', 'answerCallbackQuery'], $this->methods(2), 'the button stops spinning');
+    }
+
+    #[Test]
+    public function theNameOfTheSiteIsBold(): void
+    {
+        $this->write('/start ' . $this->app->startSignIn('Chrome')->code);
+
+        $this->assertSame([['type' => 'bold', 'offset' => 11, 'length' => 12]], $this->telegram->calls[0][1]['entities'] ?? null);
+    }
+
+    #[Test]
+    public function telegramAsksToWait(): void
+    {
+        $this->telegram->failure = new TelegramException('Too Many Requests', 429, 30);
+        $this->write('hello');
+        $this->clock->now = $this->clock->now->modify('+29 seconds');
+        $this->app->everyMinute();
+        $this->assertSame([], $this->telegram->texts());
+
+        $this->clock->now = $this->clock->now->modify('+1 second');
+        $this->app->everyMinute();
+        $this->assertSame([self::UNKNOWN], $this->telegram->texts());
     }
 
     #[Test]
@@ -140,16 +179,13 @@ final class SignInTest extends TestCase
         $started = $this->app->startSignIn('Chrome');
         $this->telegram->failure = new TelegramException('No network.');
 
-        try {
-            $this->write('/start ' . $started->code);
-            $this->fail('The failure must be seen.');
-        } catch (TelegramException) {
-            $this->assertSame([], $this->telegram->texts());
-        }
+        $this->write('/start ' . $started->code);
+        $this->assertSame([], $this->telegram->texts());
 
         $this->clock->now = $this->clock->now->modify('+1 minute');
-        $this->assertSame(1, $this->app->deliver());
-        $this->press('yes', 101);
+        $this->assertSame([], $this->app->everyMinute());
+        $this->assertCount(1, $this->telegram->texts());
+        $this->press('yes', 1);
         $this->assertNotNull($this->app->finishSignIn($started->browserToken));
     }
 
@@ -160,7 +196,8 @@ final class SignInTest extends TestCase
         $this->write('hello');
         $this->clock->now = $this->clock->now->modify('+1 hour');
 
-        $this->assertSame(0, $this->app->deliver());
+        $this->assertSame([], $this->app->everyMinute());
+        $this->assertSame([], $this->telegram->calls);
     }
 
     #[Test]
@@ -210,6 +247,14 @@ final class SignInTest extends TestCase
         }
     }
 
+    /**
+     * @return list<string> of the calls after the first ones
+     */
+    private function methods(int $after): array
+    {
+        return array_column(array_slice($this->telegram->calls, $after), 0);
+    }
+
     private function write(string $text, int $person = 7): void
     {
         $this->app->handleUpdate($this->message($text, $person));
@@ -219,7 +264,7 @@ final class SignInTest extends TestCase
     {
         $this->app->handleUpdate(['callback_query' => [
             'id' => 'p' . ++$this->updates,
-            'data' => $button,
+            'data' => $this->telegram->mark($message, $button === 'yes' ? 0 : 1),
             'from' => ['id' => $person],
             'message' => ['message_id' => $message, 'chat' => ['id' => $person, 'type' => 'private']],
         ]]);

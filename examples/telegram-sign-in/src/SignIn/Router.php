@@ -4,27 +4,35 @@ declare(strict_types=1);
 
 namespace Example\SignIn;
 
-use EugeneErg\Dialogs\IncomingMessage;
-use EugeneErg\Dialogs\RouterInterface;
-use EugeneErg\Dialogs\Start;
+use EugeneErg\Dialogs\Contracts\ResultInterface;
+use EugeneErg\Dialogs\Contracts\RouterInterface;
+use EugeneErg\Dialogs\Incoming;
+use EugeneErg\Dialogs\Routing\Open;
 
 final readonly class Router implements RouterInterface
 {
     /**
      * The link https://t.me/bot?start=CODE sends "/start CODE".
      */
-    public function command(IncomingMessage $message): Start|null
+    public function command(Incoming $message): Open|null
     {
-        return preg_match('~^/start (\\S+)$~', $message->text ?? '', $match) === 1
-            ? new Start('sign-in', ['code' => $match[1]])
+        return preg_match('~^/start (\\S+)$~', $message->text() ?? '', $match) === 1
+            ? new Open(new Confirm($match[1]))
             : null;
+    }
+
+    public function reply(ResultInterface $about, Incoming $message): Open|null
+    {
+        return null;
     }
 
     /**
      * Anything else may be the code, typed by hand.
      */
-    public function fallback(IncomingMessage $message): Start|null
+    public function other(Incoming $message): Open|null
     {
-        return $message->text === null ? null : new Start('sign-in', ['code' => $message->text]);
+        $text = $message->text();
+
+        return $text === null ? null : new Open(new Confirm($text));
     }
 }

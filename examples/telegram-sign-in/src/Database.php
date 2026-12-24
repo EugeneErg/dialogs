@@ -34,21 +34,35 @@ final class Database
                 type TEXT NOT NULL, address TEXT NOT NULL, user_id TEXT NOT NULL, created_at INTEGER NOT NULL,
                 PRIMARY KEY (type, address)
             );
-            CREATE TABLE IF NOT EXISTS messages (
-                channel TEXT NOT NULL, address TEXT NOT NULL, id TEXT NOT NULL, received_at INTEGER NOT NULL,
-                PRIMARY KEY (channel, address, id)
+            CREATE TABLE IF NOT EXISTS invitations (
+                hash TEXT PRIMARY KEY, scenario TEXT NOT NULL, start TEXT NOT NULL, expires_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS events (
+                channel TEXT NOT NULL, address TEXT NOT NULL, id TEXT NOT NULL, handled INTEGER NOT NULL,
+                failures INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (channel, address, id)
             );
             CREATE TABLE IF NOT EXISTS dialogs (
-                position INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, channel TEXT NOT NULL,
-                address TEXT NOT NULL, scenario TEXT NOT NULL, context TEXT NOT NULL, status TEXT NOT NULL,
-                question TEXT, result TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+                id TEXT PRIMARY KEY, channel TEXT NOT NULL, address TEXT NOT NULL, person TEXT, scenario TEXT NOT NULL,
+                number INTEGER NOT NULL, state TEXT, result TEXT, created_at TEXT NOT NULL, asked_at TEXT NOT NULL,
+                position INTEGER NOT NULL, remind_at TEXT, reminders INTEGER NOT NULL, undelivered INTEGER NOT NULL,
+                user_id TEXT, waiting TEXT, language TEXT
             );
-            CREATE TABLE IF NOT EXISTS outgoing (
-                position INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, channel TEXT NOT NULL,
-                address TEXT NOT NULL, dialog_id TEXT NOT NULL, scenario TEXT NOT NULL, step TEXT NOT NULL,
-                data TEXT NOT NULL, reply_to TEXT, created_at INTEGER NOT NULL, leased_until INTEGER,
-                external_id TEXT, done_at INTEGER
+            CREATE INDEX IF NOT EXISTS dialogs_to_remind ON dialogs (remind_at);
+            CREATE INDEX IF NOT EXISTS dialogs_of_chat ON dialogs (channel, address, position);
+            CREATE TABLE IF NOT EXISTS messages (
+                id TEXT PRIMARY KEY, channel TEXT NOT NULL, address TEXT NOT NULL, dialog_id TEXT NOT NULL,
+                number INTEGER NOT NULL, name TEXT NOT NULL, source TEXT NOT NULL, content TEXT NOT NULL,
+                created_at TEXT NOT NULL, reply_to TEXT,
+                position INTEGER NOT NULL, hidden_until TEXT, finished_at TEXT, reason TEXT, chosen TEXT,
+                is_edit INTEGER NOT NULL DEFAULT 0, edit_until TEXT
             );
+            CREATE INDEX IF NOT EXISTS messages_of_chat ON messages (channel, address, position);
+            CREATE INDEX IF NOT EXISTS messages_of_dialog ON messages (dialog_id, number);
+            CREATE TABLE IF NOT EXISTS sent (
+                channel TEXT NOT NULL, address TEXT NOT NULL, id TEXT NOT NULL, message_id TEXT NOT NULL,
+                part INTEGER NOT NULL, PRIMARY KEY (channel, address, id)
+            );
+            CREATE INDEX IF NOT EXISTS sent_of_message ON sent (message_id, part);
             SQL);
     }
 
