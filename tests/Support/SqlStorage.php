@@ -6,20 +6,24 @@ namespace EugeneErg\Dialogs\Tests\Support;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use EugeneErg\Dialogs\Channel\Reason;
 use EugeneErg\Dialogs\Chat;
+use EugeneErg\Dialogs\Contracts\OutboxStorageInterface;
 use EugeneErg\Dialogs\Contracts\StorageInterface;
 use EugeneErg\Dialogs\Storage\DialogRecord;
+use EugeneErg\Dialogs\Storage\EditRecord;
 use EugeneErg\Dialogs\Storage\MessageRecord;
 use PDO;
 use PDOStatement;
 use Throwable;
 
 use function is_int;
+use function is_string;
 
 /**
  * SQLite, or PostgreSQL when the environment has DIALOGS_DSN.
  */
-final readonly class SqlStorage implements StorageInterface
+final readonly class SqlStorage implements OutboxStorageInterface, StorageInterface
 {
     private const string TIME = 'Y-m-d H:i:s.u';
 
@@ -39,6 +43,7 @@ final readonly class SqlStorage implements StorageInterface
             DROP TABLE IF EXISTS events;
             DROP TABLE IF EXISTS dialogs;
             DROP TABLE IF EXISTS messages;
+            DROP TABLE IF EXISTS sent;
             CREATE TABLE events (
                 channel TEXT NOT NULL, address TEXT NOT NULL, id TEXT NOT NULL, handled INTEGER NOT NULL,
                 failures INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (channel, address, id)
@@ -51,8 +56,17 @@ final readonly class SqlStorage implements StorageInterface
             CREATE INDEX dialogs_of_chat ON dialogs (channel, address, position);
             CREATE TABLE messages (
                 id TEXT PRIMARY KEY, channel TEXT NOT NULL, address TEXT NOT NULL, dialog_id TEXT NOT NULL,
-                number INTEGER NOT NULL, name TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
+                number INTEGER NOT NULL, name TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL, reply_to TEXT,
+                position INTEGER NOT NULL, hidden_until TEXT, finished_at TEXT, reason TEXT, chosen TEXT,
+                is_edit INTEGER NOT NULL DEFAULT 0, edit_until TEXT
             );
+            CREATE INDEX messages_of_chat ON messages (channel, address, position);
+            CREATE INDEX messages_of_dialog ON messages (dialog_id, number);
+            CREATE TABLE sent (
+                channel TEXT NOT NULL, address TEXT NOT NULL, id TEXT NOT NULL, message_id TEXT NOT NULL,
+                part INTEGER NOT NULL, PRIMARY KEY (channel, address, id)
+            );
+            CREATE INDEX sent_of_message ON sent (message_id, part);
             SQL);
 
         return $storage;
@@ -172,13 +186,22 @@ final readonly class SqlStorage implements StorageInterface
             (string) $row['name'],
             (string) $row['content'],
             $this->makeTime((string) $row['created_at']),
+            $row['reply_to'] === null ? null : (string) $row['reply_to'],
+            array_map(
+                static fn (array $sent): string => (string) $sent['id'],
+                $this->rows('SELECT id FROM sent WHERE message_id = :id ORDER BY part', ['id' => $id]),
+            ),
         );
     }
 
     public function addMessage(MessageRecord $message): void
     {
         $this->run(
-            'INSERT INTO messages VALUES (:id, :channel, :address, :dialog, :number, :name, :content, :created)',
+            <<<'SQL'
+                INSERT INTO messages (id, channel, address, dialog_id, number, name, content, created_at, reply_to, position)
+                VALUES (:id, :channel, :address, :dialog, :number, :name, :content, :created, :reply,
+                    (SELECT COALESCE(MAX(position), 0) + 1 FROM messages WHERE channel = :channel AND address = :address))
+                SQL,
             [
                 ...$this->chat($message->chat),
                 'id' => $message->id,
@@ -187,8 +210,107 @@ final readonly class SqlStorage implements StorageInterface
                 'name' => $message->name,
                 'content' => $message->content,
                 'created' => $this->time($message->createdAt),
+                'reply' => $message->replyTo,
             ],
         );
+    }
+
+    public function findSent(Chat $chat, string $sentId): MessageRecord|null
+    {
+        $id = $this->run(
+            'SELECT message_id FROM sent WHERE channel = :channel AND address = :address AND id = :id',
+            [...$this->chat($chat), 'id' => $sentId],
+        )->fetchColumn();
+
+        return is_string($id) ? $this->findMessage($id) : null;
+    }
+
+    public function findQuestion(string $dialogId, int $number): array
+    {
+        return $this->messages($this->rows(
+            'SELECT id FROM messages WHERE dialog_id = :dialog AND number = :number ORDER BY position',
+            ['dialog' => $dialogId, 'number' => $number],
+        ));
+    }
+
+    public function addEdit(string $messageId, string|null $chosen): void
+    {
+        $this->run(
+            'UPDATE messages SET is_edit = 1, chosen = :chosen WHERE id = :id',
+            ['id' => $messageId, 'chosen' => $chosen],
+        );
+    }
+
+    public function lease(DateTimeImmutable $now, DateTimeImmutable $until, Chat|null $chat): MessageRecord|null
+    {
+        return $this->messages($this->rows(
+            <<<'SQL'
+                UPDATE messages SET hidden_until = :until WHERE id = (
+                    SELECT id FROM messages AS message
+                    WHERE finished_at IS NULL AND (hidden_until IS NULL OR hidden_until <= :now)
+                        AND (CAST(:channel AS TEXT) IS NULL OR (channel = :channel AND address = :address))
+                        AND NOT EXISTS (
+                            SELECT 1 FROM messages AS earlier
+                            WHERE earlier.finished_at IS NULL AND earlier.position < message.position
+                                AND earlier.channel = message.channel AND earlier.address = message.address
+                        )
+                    ORDER BY created_at, position LIMIT 1
+                SQL . $this->skipLocked() . ') RETURNING id',
+            $this->leaseOf($now, $until, $chat),
+        ))[0] ?? null;
+    }
+
+    public function addSent(string $id, string $sentId, DateTimeImmutable $now): void
+    {
+        $this->run(
+            <<<'SQL'
+                INSERT INTO sent (channel, address, id, message_id, part)
+                SELECT channel, address, :sent, id, (SELECT COUNT(*) FROM sent WHERE message_id = :id)
+                FROM messages WHERE id = :id
+                SQL,
+            ['id' => $id, 'sent' => $sentId],
+        );
+    }
+
+    public function postpone(string $id, DateTimeImmutable $until): void
+    {
+        $this->run('UPDATE messages SET hidden_until = :until WHERE id = :id', ['id' => $id, 'until' => $this->time($until)]);
+    }
+
+    public function finish(string $id, Reason|null $reason, DateTimeImmutable $now): void
+    {
+        $this->run(
+            'UPDATE messages SET finished_at = :now, reason = :reason WHERE id = :id',
+            ['id' => $id, 'now' => $this->time($now), 'reason' => $reason?->value],
+        );
+    }
+
+    public function leaseEdit(DateTimeImmutable $now, DateTimeImmutable $until, Chat|null $chat): EditRecord|null
+    {
+        $row = $this->rows(
+            <<<'SQL'
+                UPDATE messages SET edit_until = :until WHERE id = (
+                    SELECT id FROM messages
+                    WHERE is_edit = 1 AND finished_at IS NOT NULL AND reason IS NULL
+                        AND (edit_until IS NULL OR edit_until <= :now)
+                        AND (CAST(:channel AS TEXT) IS NULL OR (channel = :channel AND address = :address))
+                    ORDER BY created_at, position LIMIT 1
+                SQL . $this->skipLocked() . ') RETURNING id, chosen',
+            $this->leaseOf($now, $until, $chat),
+        )[0] ?? null;
+        $message = $row === null ? null : $this->findMessage((string) $row['id']);
+
+        return $message === null ? null : new EditRecord($message, $row['chosen'] === null ? null : (string) $row['chosen']);
+    }
+
+    public function postponeEdit(string $id, DateTimeImmutable $until): void
+    {
+        $this->run('UPDATE messages SET edit_until = :until WHERE id = :id', ['id' => $id, 'until' => $this->time($until)]);
+    }
+
+    public function finishEdit(string $id, DateTimeImmutable $now): void
+    {
+        $this->run('UPDATE messages SET is_edit = 0 WHERE id = :id', ['id' => $id]);
     }
 
     /**
@@ -196,13 +318,45 @@ final readonly class SqlStorage implements StorageInterface
      */
     public function lastMessage(Chat $chat): MessageRecord|null
     {
-        $order = $this->isPostgres() ? 'ctid' : 'rowid';
         $row = $this->rows(
-            'SELECT id FROM messages WHERE channel = :channel AND address = :address ORDER BY ' . $order . ' DESC LIMIT 1',
+            'SELECT id FROM messages WHERE channel = :channel AND address = :address ORDER BY position DESC LIMIT 1',
             $this->chat($chat),
         )[0] ?? null;
 
         return $row === null ? null : $this->findMessage((string) $row['id']);
+    }
+
+    /**
+     * Two senders at once take two messages.
+     */
+    private function skipLocked(): string
+    {
+        return $this->isPostgres() ? ' FOR UPDATE SKIP LOCKED' : '';
+    }
+
+    /**
+     * @return array<string, string|null>
+     */
+    private function leaseOf(DateTimeImmutable $now, DateTimeImmutable $until, Chat|null $chat): array
+    {
+        return [
+            'now' => $this->time($now),
+            'until' => $this->time($until),
+            'channel' => $chat?->channel,
+            'address' => $chat?->address,
+        ];
+    }
+
+    /**
+     * @param list<array<string, int|string|null>> $rows
+     *
+     * @return list<MessageRecord>
+     */
+    private function messages(array $rows): array
+    {
+        return array_values(array_filter(
+            array_map(fn (array $row): MessageRecord|null => $this->findMessage((string) $row['id']), $rows),
+        ));
     }
 
     private function isPostgres(): bool

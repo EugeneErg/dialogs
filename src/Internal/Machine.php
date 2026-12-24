@@ -10,6 +10,7 @@ use EugeneErg\Dialogs\Contracts\SubdialogInterface;
 use EugeneErg\Dialogs\Exceptions\DeadOptionException;
 use EugeneErg\Dialogs\Exceptions\TooManyScenariosException;
 use EugeneErg\Dialogs\Exceptions\UnknownNameException;
+use EugeneErg\Dialogs\Input\Files;
 use EugeneErg\Dialogs\Input\Text;
 use EugeneErg\Dialogs\Input\Unclear;
 use EugeneErg\Dialogs\Message\Option;
@@ -69,6 +70,10 @@ final readonly class Machine
                 $text = $part->value;
 
                 continue;
+            }
+
+            if ($part instanceof Files && $text === '') {
+                $text = $part->caption;
             }
 
             $advance = $this->send($state, $part, $turn);

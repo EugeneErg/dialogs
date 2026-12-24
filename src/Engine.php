@@ -8,10 +8,14 @@ use DateInterval;
 use EugeneErg\Dialogs\Contracts\ListenerInterface;
 use EugeneErg\Dialogs\Contracts\StorageInterface;
 use EugeneErg\Dialogs\Internal\Advance;
+use EugeneErg\Dialogs\Internal\Answers;
 use EugeneErg\Dialogs\Internal\Buttons;
 use EugeneErg\Dialogs\Internal\Machine;
 use EugeneErg\Dialogs\Internal\Messages;
+use EugeneErg\Dialogs\Internal\State;
 use EugeneErg\Dialogs\Internal\States;
+use EugeneErg\Dialogs\Message\AfterAnswer;
+use EugeneErg\Dialogs\Message\Option;
 use EugeneErg\Dialogs\Storage\DialogRecord;
 use EugeneErg\Dialogs\Storage\MessageRecord;
 use Psr\Clock\ClockInterface;
@@ -58,7 +62,7 @@ final readonly class Engine
             return $this->save(
                 new DialogRecord($id, $chat, $person, $this->states->scenarioOf($start), 0, null, null, $now, $now),
                 $advance,
-                true,
+                null,
             );
         });
     }
@@ -128,7 +132,7 @@ final readonly class Engine
 
             return $advance === null
                 ? new Outcome(OutcomeStatus::Ignored, $dialogId)
-                : $this->save($dialog, $advance, $advance->isMoveFrom($state));
+                : $this->save($dialog, $advance, $state);
         });
     }
 
@@ -168,11 +172,20 @@ final readonly class Engine
         $state = $this->states->make($dialog->state);
         $advance = $this->machine->press($state, $option, $this->turn($dialog, $message));
 
-        return $this->save($dialog, $advance, $advance->isMoveFrom($state));
+        return $this->save($dialog, $advance, $state, $message, $option);
     }
 
     private function hear(Incoming $message): Outcome
     {
+        $question = $message->replyTo === null ? null : $this->storage->findSent($message->chat, $message->replyTo);
+        $dialog = $question === null ? null : $this->storage->findDialog($question->dialogId);
+
+        if ($question !== null && $dialog?->state !== null && $this->isOf($dialog, $message)) {
+            return $question->number === $dialog->number
+                ? $this->answer($dialog, $dialog->state, $message)
+                : new Outcome(OutcomeStatus::Stale, $dialog->id);
+        }
+
         $since = $message->sentAt->sub($this->idle);
 
         foreach ($this->storage->findActive($message->chat) as $dialog) {
@@ -180,13 +193,34 @@ final readonly class Engine
                 continue;
             }
 
-            $state = $this->states->make($dialog->state);
-            $advance = $this->machine->receive($state, $message->parts, $this->turn($dialog, $message));
-
-            return $this->save($dialog, $advance, $advance->isMoveFrom($state));
+            return $this->answer($dialog, $dialog->state, $message);
         }
 
         return new Outcome(OutcomeStatus::Ignored);
+    }
+
+    private function answer(DialogRecord $dialog, string $json, Incoming $message): Outcome
+    {
+        $state = $this->states->make($json);
+        $advance = $this->machine->receive($state, $message->parts, $this->turn($dialog, $message));
+        $option = Answers::findOption(trim($message->text() ?? ''), $state->step()->message()->options);
+
+        return $this->save($dialog, $advance, $state, $message, $option);
+    }
+
+    /**
+     * The person may see more than one copy of the question.
+     */
+    private function takeButtonsAway(DialogRecord $dialog, Option|null $chosen): void
+    {
+        foreach ($this->storage->findQuestion($dialog->id, $dialog->number) as $record) {
+            $question = Messages::make($record->content);
+
+            if ($question->options !== [] && $question->afterAnswer !== AfterAnswer::Keep) {
+                $isShown = $question->afterAnswer === AfterAnswer::ShowChosen;
+                $this->storage->addEdit($record->id, $isShown ? $chosen?->label : null);
+            }
+        }
     }
 
     /**
@@ -202,10 +236,25 @@ final readonly class Engine
         return new Turn($dialog->id, $dialog->chat, $message->person, $this->clock->now(), $message);
     }
 
-    private function save(DialogRecord $dialog, Advance $advance, bool $isMoved): Outcome
-    {
+    /**
+     * @param State|null $before null at the start
+     * @param Option|null $chosen by the person
+     */
+    private function save(
+        DialogRecord $dialog,
+        Advance $advance,
+        State|null $before,
+        Incoming|null $message = null,
+        Option|null $chosen = null,
+    ): Outcome {
         $now = $this->clock->now();
+        $isMoved = $before === null || $advance->isMoveFrom($before);
         $number = $isMoved ? $dialog->number + 1 : $dialog->number;
+
+        if ($isMoved && $before !== null) {
+            $this->takeButtonsAway($dialog, $chosen);
+        }
+
         $this->storage->saveDialog(new DialogRecord(
             $dialog->id,
             $dialog->chat,
@@ -227,6 +276,7 @@ final readonly class Engine
                 $this->states->nameOf($advance->result ?? $advance->step()),
                 Messages::dump($advance->message),
                 $now,
+                $advance->message->isReply ? $message?->messageId : null,
             ));
         }
 

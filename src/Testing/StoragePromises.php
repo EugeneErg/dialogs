@@ -4,20 +4,25 @@ declare(strict_types=1);
 
 namespace EugeneErg\Dialogs\Testing;
 
+use Closure;
 use DateTimeImmutable;
 use DomainException;
+use EugeneErg\Dialogs\Channel\Reason;
 use EugeneErg\Dialogs\Chat;
+use EugeneErg\Dialogs\Contracts\OutboxStorageInterface;
 use EugeneErg\Dialogs\Contracts\StorageInterface;
 use EugeneErg\Dialogs\Storage\DialogRecord;
+use EugeneErg\Dialogs\Storage\EditRecord;
 use EugeneErg\Dialogs\Storage\MessageRecord;
 use Throwable;
 
 use function function_exists;
+use function sprintf;
 
 use const SIGKILL;
 
 /**
- * The promises of StorageInterface, for a PHPUnit test of any implementation. Every test begins with empty tables.
+ * The promises of StorageInterface and OutboxStorageInterface, for a PHPUnit test of any implementation. Every test begins with empty tables.
  */
 trait StoragePromises
 {
@@ -28,6 +33,16 @@ trait StoragePromises
      * must not be touched.
      */
     abstract protected function storageOfAnotherProcess(): StorageInterface;
+
+    /**
+     * Of the same tables as storage(); it may be the same object.
+     */
+    abstract protected function outbox(): OutboxStorageInterface;
+
+    /**
+     * As storageOfAnotherProcess().
+     */
+    abstract protected function outboxOfAnotherProcess(): OutboxStorageInterface;
 
     public function testAWorkGivesItsResultAndIsSaved(): void
     {
@@ -153,11 +168,9 @@ trait StoragePromises
     public function testAMessageIsGivenAsItWasSaved(): void
     {
         $this->save($this->dialog(1));
-        $messages = [$this->message(1), $this->message(2, '{"text":"' . "\u{44F}" . '\\n","options":[]}')];
+        $messages = [$this->message(1), $this->message(2, '{"text":"' . "\u{44F}" . '\\n","options":[]}', replyTo: 'aZ')];
 
-        foreach ($messages as $message) {
-            $this->storage()->atomically($message->chat, fn () => $this->storage()->addMessage($message));
-        }
+        $this->addMessages(...$messages);
 
         foreach ($messages as $message) {
             self::assertEquals($message, $this->storage()->findMessage($message->id));
@@ -173,48 +186,221 @@ trait StoragePromises
      */
     public function testProcessesDoNotSpoilAChat(): void
     {
-        if (!function_exists('pcntl_fork') || !function_exists('posix_kill')) {
-            self::markTestSkipped('The lock of a chat is checked by processes: ext-pcntl and ext-posix are needed.');
-        }
-
         $events = 30;
         $this->save($this->dialog(1, number: 0));
+        $this->inFourProcesses(function (float $begin) use ($events): string {
+            $this->handleEvents($events, $begin);
+
+            return '';
+        });
+
+        self::assertSame($events + 4 * $events, $this->storageOfAnotherProcess()->findDialog($this->dialog(1)->id)?->number);
+    }
+
+    public function testASentMessageIsFoundByItsIdsInTheMessenger(): void
+    {
+        $this->addMessages($message = $this->message(1), $other = $this->message(2, chat: $this->chat('8')));
+        self::assertNull($this->storage()->findSent($this->chat(), '100'));
+
+        $this->outbox()->addSent($message->id, '100', $this->now());
+        $this->outbox()->addSent($message->id, '99', $this->now());
+        $this->outbox()->addSent($other->id, '100', $this->now());
+
+        $sent = $this->message(1, sentIds: ['100', '99']);
+        self::assertEquals($sent, $this->storage()->findMessage($message->id), 'in the order of sending');
+        self::assertEquals($sent, $this->storage()->findSent($this->chat(), '100'));
+        self::assertEquals($sent, $this->storage()->findSent($this->chat(), '99'));
+        self::assertSame($other->id, $this->storage()->findSent($this->chat('8'), '100')?->id, 'ids of two chats may be the same');
+        self::assertNull($this->storage()->findSent($this->chat('7', 'whatsapp'), '100'));
+    }
+
+    public function testAllCopiesOfAQuestionAreFound(): void
+    {
+        $this->addMessages($this->message(1), $this->message(2), $this->message(3, number: 2));
+
+        self::assertEquals([$this->message(1), $this->message(2)], $this->storage()->findQuestion($this->dialog(1)->id, 1));
+        self::assertSame([], $this->storage()->findQuestion($this->dialog(2)->id, 1));
+    }
+
+    /**
+     * All at one moment again.
+     */
+    public function testMessagesOfAChatGoOneAfterAnother(): void
+    {
+        // the ids are not in the order of adding
+        $this->addMessages($this->message(3), $this->message(1), $this->message(2));
+
+        foreach ([3, 1, 2] as $id) {
+            self::assertEquals($this->message($id), $this->lease());
+            self::assertNull($this->lease(), 'the next waits for this one');
+            $this->outbox()->finish($this->message($id)->id, $id === 1 ? Reason::Blocked : null, $this->now());
+        }
+
+        self::assertNull($this->lease(3600), 'nothing is given twice');
+    }
+
+    public function testAMessageThatWasNotSentIsGivenAgain(): void
+    {
+        $this->addMessages($this->message(1));
+
+        self::assertNotNull($this->lease());
+        self::assertNull($this->lease(59));
+        self::assertNotNull($this->lease(60));
+        self::assertNull($this->lease(61), 'it is leased anew');
+        $this->outbox()->postpone($this->message(1)->id, $this->moment(600));
+        self::assertNull($this->lease(599));
+        self::assertNotNull($this->lease(600));
+    }
+
+    public function testChatsDoNotWaitForEachOther(): void
+    {
+        $this->addMessages(
+            $this->message(1),
+            $this->message(2, chat: $this->chat('8')),
+            $this->message(3, chat: $this->chat('7', 'whatsapp')),
+        );
+
+        self::assertSame($this->message(2)->id, $this->lease(chat: $this->chat('8'))?->id);
+        self::assertNull($this->lease(chat: $this->chat('8')));
+        self::assertEqualsCanonicalizing(
+            [$this->message(1)->id, $this->message(3)->id],
+            [$this->lease()?->id, $this->lease()?->id],
+        );
+        self::assertNull($this->lease());
+    }
+
+    public function testAnEditWaitsForTheMessage(): void
+    {
+        $this->addMessages($this->message(1), $this->message(2, chat: $this->chat('8')), $this->message(3, chat: $this->chat('9')));
+        $this->storage()->addEdit($this->message(1)->id, "\u{44F}");
+        $this->storage()->addEdit($this->message(2)->id, null);
+        self::assertNull($this->leaseEdit(), 'they are not sent yet');
+
+        $this->outbox()->addSent($this->message(1)->id, '100', $this->now());
+        $this->outbox()->finish($this->message(1)->id, null, $this->now());
+        $this->outbox()->finish($this->message(2)->id, Reason::Blocked, $this->now());
+        $this->outbox()->finish($this->message(3)->id, null, $this->now());
+
+        self::assertNull($this->leaseEdit(chat: $this->chat('8')), 'the person has not got it');
+        self::assertEquals(new EditRecord($this->message(1, sentIds: ['100']), "\u{44F}"), $this->leaseEdit());
+        self::assertNull($this->leaseEdit(59));
+        $this->outbox()->postponeEdit($this->message(1)->id, $this->moment(600));
+        self::assertNull($this->leaseEdit(599));
+        self::assertNotNull($this->leaseEdit(600));
+        $this->outbox()->finishEdit($this->message(1)->id, $this->now());
+        self::assertNull($this->leaseEdit(3600));
+    }
+
+    public function testAnEditDoesNotHoldMessages(): void
+    {
+        $this->addMessages($this->message(1));
+        $this->storage()->addEdit($this->message(1)->id, null);
+        $this->outbox()->finish($this->message(1)->id, null, $this->now());
+        $this->addMessages($this->message(2));
+
+        self::assertNotNull($this->leaseEdit());
+        self::assertEquals($this->message(2), $this->lease());
+    }
+
+    /**
+     * Four senders at once: every message is taken by one of them, and in the order of its chat.
+     */
+    public function testSendersDoNotTakeOneMessage(): void
+    {
+        for ($id = 1; $id <= 40; ++$id) {
+            $this->addMessages($this->message($id, chat: $this->chat((string) ($id % 5))));
+        }
+
+        $taken = explode("\n", trim(implode('', $this->inFourProcesses($this->takeMessages(...)))));
+        sort($taken);
+        $ids = array_map(static fn (string $line): string => substr($line, 18), $taken);
+        self::assertCount(40, $ids);
+        self::assertCount(40, array_unique($ids), 'none is taken twice');
+
+        for ($chat = 1; $chat <= 5; ++$chat) {
+            $expected = array_map(fn (int $id): string => $this->message($id)->id, range($chat, 40, 5));
+            self::assertSame($expected, array_values(array_intersect($ids, $expected)), 'the order of the chat is kept');
+        }
+    }
+
+    private function takeMessages(float $begin): string
+    {
+        $outbox = $this->outboxOfAnotherProcess();
+        $this->sleepUntil($begin);
+        $taken = '';
+
+        for ($empty = 0; $empty < 100;) {
+            $message = $outbox->lease($this->now(), $this->moment(60), null);
+
+            if ($message === null) {
+                // the rest is in the hands of others
+                ++$empty;
+                usleep(1000);
+
+                continue;
+            }
+
+            $taken .= sprintf("%17.6f %s\n", microtime(true), $message->id);
+            usleep(500);
+            $outbox->finish($message->id, null, $this->now());
+        }
+
+        return $taken;
+    }
+
+    /**
+     * @param Closure(float): string $work gets the time to begin at
+     *
+     * @return list<string> what each has given
+     */
+    private function inFourProcesses(Closure $work): array
+    {
+        if (!function_exists('pcntl_fork') || !function_exists('posix_kill')) {
+            self::markTestSkipped('What happens at one moment is checked by processes: ext-pcntl and ext-posix are needed.');
+        }
+
         $begin = microtime(true) + 0.3;
         $children = [];
+        $reports = [];
 
         for ($process = 0; $process < 4; ++$process) {
-            $report = (string) tempnam(sys_get_temp_dir(), 'dialogs');
+            $file = (string) tempnam(sys_get_temp_dir(), 'dialogs');
             $id = pcntl_fork();
 
             if ($id === 0) {
                 try {
-                    $this->handleEvents($events, $begin);
-                    file_put_contents($report, 'done');
+                    file_put_contents($file, 'done:' . $work($begin));
                 } catch (Throwable $exception) {
-                    file_put_contents($report, $exception::class . ': ' . $exception->getMessage());
+                    file_put_contents($file, $exception::class . ': ' . $exception->getMessage());
                 }
 
                 // no destructor may run: they would close the connection of the parent
                 posix_kill((int) getmypid(), SIGKILL);
             }
 
-            $children[$id] = $report;
+            $children[$id] = $file;
         }
 
-        foreach ($children as $id => $report) {
+        foreach ($children as $id => $file) {
             pcntl_waitpid($id, $status);
-            $text = (string) file_get_contents($report);
-            unlink($report);
-            self::assertSame('done', $text);
+            $report = (string) file_get_contents($file);
+            unlink($file);
+            self::assertStringStartsWith('done:', $report);
+            $reports[] = substr($report, 5);
         }
 
-        self::assertSame($events + 4 * $events, $this->storageOfAnotherProcess()->findDialog($this->dialog(1)->id)?->number);
+        return $reports;
+    }
+
+    private function sleepUntil(float $moment): void
+    {
+        usleep((int) max(0, ($moment - microtime(true)) * 1_000_000));
     }
 
     private function handleEvents(int $count, float $begin): void
     {
         $storage = $this->storageOfAnotherProcess();
-        usleep((int) max(0, ($begin - microtime(true)) * 1_000_000));
+        $this->sleepUntil($begin);
 
         for ($event = 0; $event < $count; ++$event) {
             $storage->atomically($this->chat(), function () use ($storage, $event): void {
@@ -266,17 +452,53 @@ trait StoragePromises
         );
     }
 
-    private function message(int $id, string $content = '{}'): MessageRecord
-    {
+    /**
+     * @param list<string> $sentIds
+     */
+    private function message(
+        int $id,
+        string $content = '{}',
+        Chat|null $chat = null,
+        int $number = 1,
+        string|null $replyTo = null,
+        array $sentIds = [],
+    ): MessageRecord {
         return new MessageRecord(
             substr(md5('message ' . $id), 0, 24),
-            $this->chat(),
+            $chat ?? $this->chat(),
             $this->dialog(1)->id,
-            1,
+            $number,
             'pizza.size',
             $content,
             $this->now(),
+            $replyTo,
+            $sentIds,
         );
+    }
+
+    private function addMessages(MessageRecord ...$messages): void
+    {
+        foreach ($messages as $message) {
+            $this->storage()->atomically($message->chat, fn () => $this->storage()->addMessage($message));
+        }
+    }
+
+    /**
+     * For a minute.
+     */
+    private function lease(int $at = 0, Chat|null $chat = null): MessageRecord|null
+    {
+        return $this->outbox()->lease($this->moment($at), $this->moment($at + 60), $chat);
+    }
+
+    private function leaseEdit(int $at = 0, Chat|null $chat = null): EditRecord|null
+    {
+        return $this->outbox()->leaseEdit($this->moment($at), $this->moment($at + 60), $chat);
+    }
+
+    private function moment(int $seconds): DateTimeImmutable
+    {
+        return $this->now()->modify('+' . $seconds . ' seconds');
     }
 
     private function save(DialogRecord $dialog): void
