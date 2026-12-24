@@ -23,6 +23,8 @@ final readonly class Incoming
      * @param string|null $replyTo the id of our message the person replies to
      * @param string|null $invitation the code of a link made by Engine::invite()
      * @param string|null $language of the person, when the messenger tells it: "ru", "pt-BR"
+     * @param string|null $album the same for messages that were sent as one: a messenger may bring three photos as three
+     *                           events. Only the first of them may start a dialog or have the question repeated
      */
     public function __construct(
         public Chat $chat,
@@ -35,6 +37,7 @@ final readonly class Incoming
         public string|null $replyTo = null,
         public string|null $invitation = null,
         public string|null $language = null,
+        public string|null $album = null,
     ) {
     }
 
@@ -53,6 +56,7 @@ final readonly class Incoming
             $this->messageId,
             $this->replyTo,
             language: $this->language,
+            album: $this->album,
         );
     }
 
