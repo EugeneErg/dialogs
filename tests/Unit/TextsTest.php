@@ -28,13 +28,14 @@ use EugeneErg\Dialogs\Testing\Talk;
 use EugeneErg\Dialogs\Tests\Support\FakeChannel;
 use EugeneErg\Dialogs\Tests\Support\FakeInterpreter;
 use EugeneErg\Dialogs\Tests\Support\MovingClock;
-use EugeneErg\Dialogs\Tests\Support\SqlStorage;
+use EugeneErg\Dialogs\Tests\Support\Storages;
 use EugeneErg\Dialogs\Tests\Support\Taxi\AskExtra;
 use EugeneErg\Dialogs\Tests\Support\Taxi\Car;
 use EugeneErg\Dialogs\Tests\Support\Taxi\TaxiOrdered;
 use EugeneErg\Dialogs\Tests\Support\Taxi\TaxiScenario;
 use EugeneErg\Dialogs\Tests\Support\Taxi\TaxiStart;
 use EugeneErg\Dialogs\Tests\Support\Taxi\TaxiTexts;
+use EugeneErg\Dialogs\Tests\Support\TestStorageInterface;
 use EugeneErg\Dialogs\Turn;
 use LogicException;
 use PHPUnit\Framework\Attributes\Test;
@@ -51,7 +52,7 @@ final class TextsTest extends TestCase
 {
     private string $file;
 
-    private SqlStorage $storage;
+    private TestStorageInterface $storage;
 
     private MovingClock $clock;
 
@@ -66,7 +67,7 @@ final class TextsTest extends TestCase
     protected function setUp(): void
     {
         $this->file = (string) tempnam(sys_get_temp_dir(), 'dialogs');
-        $this->storage = SqlStorage::create($this->file);
+        $this->storage = Storages::create($this->file);
         $this->clock = new MovingClock();
         $this->channel = new FakeChannel();
         $this->interpreter = new FakeInterpreter(
@@ -187,7 +188,7 @@ final class TextsTest extends TestCase
         $this->engine->start($this->chat(), new TaxiStart('second'), 'Ann', language: 'en');
         $second = $this->storage->findActive($this->chat())[0];
         $this->assertNotSame($first->id, $second->id);
-        $this->storage->pdo->prepare('UPDATE dialogs SET waiting = ? WHERE id = ?')->execute([$first->id, $second->id]);
+        $this->storage->pdo()->prepare('UPDATE dialogs SET waiting = ? WHERE id = ?')->execute([$first->id, $second->id]);
         $this->engine->cancel($second->id);
         $this->outbox()->deliver();
 
