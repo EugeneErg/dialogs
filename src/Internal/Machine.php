@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Dialogs\Internal;
 
+use EugeneErg\Dialogs\CloseReason;
 use EugeneErg\Dialogs\Contracts\ResultInterface;
 use EugeneErg\Dialogs\Contracts\StepInterface;
 use EugeneErg\Dialogs\Contracts\SubdialogInterface;
@@ -13,6 +14,7 @@ use EugeneErg\Dialogs\Exceptions\UnknownNameException;
 use EugeneErg\Dialogs\Input\Files;
 use EugeneErg\Dialogs\Input\Text;
 use EugeneErg\Dialogs\Input\Unclear;
+use EugeneErg\Dialogs\Input\Unfinished;
 use EugeneErg\Dialogs\Message\Option;
 use EugeneErg\Dialogs\Scenarios;
 use EugeneErg\Dialogs\Transition\Back;
@@ -113,6 +115,31 @@ final readonly class Machine
     }
 
     /**
+     * Ends the current scenario without a result. The one that has called it may go on.
+     */
+    public function close(State $state, CloseReason $reason, Turn $turn): Advance
+    {
+        $frames = $state->frames;
+
+        while (count($frames) > 1) {
+            array_pop($frames);
+            $frame = $this->last($frames);
+
+            if ($this->hasMethod($frame, Unfinished::class)) {
+                return $this->go($frames, $this->answer($frame, Unfinished::class, new Unfinished($reason), $turn), $turn);
+            }
+        }
+
+        return new Advance(null, null, reason: $reason);
+    }
+
+    private function hasMethod(Frame $frame, string $input): bool
+    {
+        return $frame->step !== null
+            && isset($this->blueprint($frame->scenario)->methods[$frame->step::class][$input]);
+    }
+
+    /**
      * @return list<string>
      */
     private function inputs(State $state): array
@@ -167,7 +194,7 @@ final readonly class Machine
                 array_pop($frames);
 
                 if ($frames === []) {
-                    return new Advance($next->message(), null, $next);
+                    return new Advance($next->message(), null, $next, CloseReason::Finished);
                 }
 
                 $next = $this->answer($this->last($frames), $next::class, $next, $turn);

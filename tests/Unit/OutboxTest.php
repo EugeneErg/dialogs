@@ -402,7 +402,7 @@ final class OutboxTest extends TestCase
 
     private function outbox(): Outbox
     {
-        return new Outbox($this->storage, ['fake' => $this->channel], $this->clock, new DateInterval('PT1M'));
+        return new Outbox($this->engine, $this->storage, ['fake' => $this->channel], $this->clock, new DateInterval('PT1M'));
     }
 
     private function chat(): Chat

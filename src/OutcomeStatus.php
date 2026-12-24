@@ -17,12 +17,17 @@ enum OutcomeStatus
     case Finished;
 
     /**
+     * The dialog has ended without a result: the listener is told why.
+     */
+    case Closed;
+
+    /**
      * The event has been handled before.
      */
     case Duplicate;
 
     /**
-     * A button of a question that has been passed. Nothing has changed.
+     * An answer to a question that has been passed, and the scenario has no method for Stale. Nothing has changed.
      */
     case Stale;
 

@@ -118,7 +118,7 @@ trait StoragePromises
         $data = '{"text":"' . "\u{44F} \u{1F600} '" . '\\"\\\\\\u0000 %_","nested":{"list":[1,2.0],"empty":[],"object":{}},"none":null}';
         $dialogs = [
             $this->dialog(1, state: $data),
-            $this->dialog(2, person: 'Ann'),
+            $this->dialog(2, person: 'Ann', remindAt: $this->moment(60), reminders: 2, undelivered: 3),
             $this->dialog(3, state: null, result: $data),
             $this->dialog(4, state: null, result: '{}'),
             $this->dialog(5, state: '"' . str_repeat('long ', 40_000) . '"'),
@@ -138,10 +138,11 @@ trait StoragePromises
     public function testASavedDialogReplacesTheOneWithItsId(): void
     {
         $this->save($this->dialog(1));
-        $changed = $this->dialog(1, state: '["changed"]', number: 2);
-        $this->save($changed);
 
-        self::assertEquals([$changed], $this->storage()->findActive($this->chat()));
+        foreach ([$this->dialog(1, state: '["changed"]', number: 2, remindAt: $this->moment(60), reminders: 1, undelivered: 1), $this->dialog(1)] as $changed) {
+            $this->save($changed);
+            self::assertEquals([$changed], $this->storage()->findActive($this->chat()));
+        }
     }
 
     /**
@@ -163,6 +164,35 @@ trait StoragePromises
         $this->save($this->dialog(3, state: null, result: '{}'));
         self::assertSame([1, 2], $this->active(), 'those that are over are not active');
         self::assertSame([], $this->storage()->findActive($this->chat('9')));
+    }
+
+    public function testSilentDialogsAreFound(): void
+    {
+        $this->save($this->dialog(1, remindAt: $this->moment(60)));
+        $this->save($this->dialog(2, chat: $this->chat('8'), remindAt: $this->moment(30)));
+        $this->save($this->dialog(3));
+        $ids = fn (int $at, int $limit = 10): array => $this->storage()->findSilent($this->moment($at), $limit);
+        [$first, $second] = [$this->dialog(1)->id, $this->dialog(2)->id];
+
+        self::assertSame([], $ids(29));
+        self::assertSame([$second], $ids(30));
+        self::assertSame([$second, $first], $ids(60), 'the earliest first');
+        self::assertSame([$second], $ids(60, 1));
+
+        $this->storage()->setReminder($second, null);
+        self::assertSame([$first], $ids(3600));
+        $this->storage()->setReminder($first, $this->moment(90));
+        self::assertSame([], $ids(89));
+        self::assertEquals($this->dialog(1, remindAt: $this->moment(90)), $this->storage()->findDialog($first));
+    }
+
+    public function testAReminderDoesNotMakeADialogTheLast(): void
+    {
+        $this->save($this->dialog(1));
+        $this->save($this->dialog(2));
+        $this->storage()->setReminder($this->dialog(1)->id, $this->moment(60));
+
+        self::assertSame([2, 1], $this->active());
     }
 
     public function testAMessageIsGivenAsItWasSaved(): void
@@ -282,7 +312,7 @@ trait StoragePromises
         $this->outbox()->finish($this->message(3)->id, null, $this->now());
 
         self::assertNull($this->leaseEdit(chat: $this->chat('8')), 'the person has not got it');
-        self::assertEquals(new EditRecord($this->message(1, sentIds: ['100']), "\u{44F}"), $this->leaseEdit());
+        self::assertEquals(new EditRecord($this->message(1, sentIds: ['100'], finishedAt: $this->now()), "\u{44F}"), $this->leaseEdit());
         self::assertNull($this->leaseEdit(59));
         $this->outbox()->postponeEdit($this->message(1)->id, $this->moment(600));
         self::assertNull($this->leaseEdit(599));
@@ -438,6 +468,9 @@ trait StoragePromises
         int $number = 1,
         string|null $state = '{}',
         string|null $result = null,
+        DateTimeImmutable|null $remindAt = null,
+        int $reminders = 0,
+        int $undelivered = 0,
     ): DialogRecord {
         return new DialogRecord(
             md5('dialog ' . $id),
@@ -449,6 +482,9 @@ trait StoragePromises
             $result,
             $this->now(),
             $this->now()->modify('+1 hour'),
+            $remindAt,
+            $reminders,
+            $undelivered,
         );
     }
 
@@ -462,6 +498,7 @@ trait StoragePromises
         int $number = 1,
         string|null $replyTo = null,
         array $sentIds = [],
+        DateTimeImmutable|null $finishedAt = null,
     ): MessageRecord {
         return new MessageRecord(
             substr(md5('message ' . $id), 0, 24),
@@ -470,9 +507,11 @@ trait StoragePromises
             $number,
             'pizza.size',
             $content,
+            $content,
             $this->now(),
             $replyTo,
             $sentIds,
+            $finishedAt,
         );
     }
 

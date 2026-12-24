@@ -51,12 +51,14 @@ final readonly class SqlStorage implements OutboxStorageInterface, StorageInterf
             CREATE TABLE dialogs (
                 id TEXT PRIMARY KEY, channel TEXT NOT NULL, address TEXT NOT NULL, person TEXT, scenario TEXT NOT NULL,
                 number INTEGER NOT NULL, state TEXT, result TEXT, created_at TEXT NOT NULL, asked_at TEXT NOT NULL,
-                position INTEGER NOT NULL
+                position INTEGER NOT NULL, remind_at TEXT, reminders INTEGER NOT NULL, undelivered INTEGER NOT NULL
             );
+            CREATE INDEX dialogs_to_remind ON dialogs (remind_at);
             CREATE INDEX dialogs_of_chat ON dialogs (channel, address, position);
             CREATE TABLE messages (
                 id TEXT PRIMARY KEY, channel TEXT NOT NULL, address TEXT NOT NULL, dialog_id TEXT NOT NULL,
-                number INTEGER NOT NULL, name TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL, reply_to TEXT,
+                number INTEGER NOT NULL, name TEXT NOT NULL, source TEXT NOT NULL, content TEXT NOT NULL,
+                created_at TEXT NOT NULL, reply_to TEXT,
                 position INTEGER NOT NULL, hidden_until TEXT, finished_at TEXT, reason TEXT, chosen TEXT,
                 is_edit INTEGER NOT NULL DEFAULT 0, edit_until TEXT
             );
@@ -155,10 +157,12 @@ final readonly class SqlStorage implements OutboxStorageInterface, StorageInterf
             <<<'SQL'
                 INSERT INTO dialogs VALUES (
                     :id, :channel, :address, :person, :scenario, :number, :state, :result, :created, :asked,
-                    (SELECT COALESCE(MAX(position), 0) + 1 FROM dialogs WHERE channel = :channel AND address = :address)
+                    (SELECT COALESCE(MAX(position), 0) + 1 FROM dialogs WHERE channel = :channel AND address = :address),
+                    :remind, :reminders, :undelivered
                 )
                 ON CONFLICT (id) DO UPDATE SET number = excluded.number, state = excluded.state, result = excluded.result,
-                    asked_at = excluded.asked_at, position = excluded.position
+                    asked_at = excluded.asked_at, position = excluded.position, remind_at = excluded.remind_at,
+                    reminders = excluded.reminders, undelivered = excluded.undelivered
                 SQL,
             [
                 ...$this->chat($dialog->chat),
@@ -170,7 +174,26 @@ final readonly class SqlStorage implements OutboxStorageInterface, StorageInterf
                 'result' => $dialog->result,
                 'created' => $this->time($dialog->createdAt),
                 'asked' => $this->time($dialog->askedAt),
+                'remind' => $dialog->remindAt === null ? null : $this->time($dialog->remindAt),
+                'reminders' => $dialog->reminders,
+                'undelivered' => $dialog->undelivered,
             ],
+        );
+    }
+
+    public function findSilent(DateTimeImmutable $now, int $limit): array
+    {
+        return array_map(static fn (array $row): string => (string) $row['id'], $this->rows(
+            'SELECT id FROM dialogs WHERE remind_at <= :now ORDER BY remind_at LIMIT :limit',
+            ['now' => $this->time($now), 'limit' => $limit],
+        ));
+    }
+
+    public function setReminder(string $dialogId, DateTimeImmutable|null $at): void
+    {
+        $this->run(
+            'UPDATE dialogs SET remind_at = :at WHERE id = :id',
+            ['id' => $dialogId, 'at' => $at === null ? null : $this->time($at)],
         );
     }
 
@@ -184,6 +207,7 @@ final readonly class SqlStorage implements OutboxStorageInterface, StorageInterf
             (string) $row['dialog_id'],
             (int) $row['number'],
             (string) $row['name'],
+            (string) $row['source'],
             (string) $row['content'],
             $this->makeTime((string) $row['created_at']),
             $row['reply_to'] === null ? null : (string) $row['reply_to'],
@@ -191,6 +215,7 @@ final readonly class SqlStorage implements OutboxStorageInterface, StorageInterf
                 static fn (array $sent): string => (string) $sent['id'],
                 $this->rows('SELECT id FROM sent WHERE message_id = :id ORDER BY part', ['id' => $id]),
             ),
+            $row['finished_at'] === null ? null : $this->makeTime((string) $row['finished_at']),
         );
     }
 
@@ -198,8 +223,8 @@ final readonly class SqlStorage implements OutboxStorageInterface, StorageInterf
     {
         $this->run(
             <<<'SQL'
-                INSERT INTO messages (id, channel, address, dialog_id, number, name, content, created_at, reply_to, position)
-                VALUES (:id, :channel, :address, :dialog, :number, :name, :content, :created, :reply,
+                INSERT INTO messages (id, channel, address, dialog_id, number, name, source, content, created_at, reply_to, position)
+                VALUES (:id, :channel, :address, :dialog, :number, :name, :source, :content, :created, :reply,
                     (SELECT COALESCE(MAX(position), 0) + 1 FROM messages WHERE channel = :channel AND address = :address))
                 SQL,
             [
@@ -208,6 +233,7 @@ final readonly class SqlStorage implements OutboxStorageInterface, StorageInterf
                 'dialog' => $message->dialogId,
                 'number' => $message->number,
                 'name' => $message->name,
+                'source' => $message->source,
                 'content' => $message->content,
                 'created' => $this->time($message->createdAt),
                 'reply' => $message->replyTo,
@@ -399,6 +425,9 @@ final readonly class SqlStorage implements OutboxStorageInterface, StorageInterf
             $row['result'] === null ? null : (string) $row['result'],
             $this->makeTime((string) $row['created_at']),
             $this->makeTime((string) $row['asked_at']),
+            $row['remind_at'] === null ? null : $this->makeTime((string) $row['remind_at']),
+            (int) $row['reminders'],
+            (int) $row['undelivered'],
         ), $this->rows($sql, $parameters));
     }
 

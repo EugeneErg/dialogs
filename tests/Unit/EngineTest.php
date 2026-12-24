@@ -8,6 +8,7 @@ use Closure;
 use DomainException;
 use EugeneErg\Dialogs\Chat;
 use EugeneErg\Dialogs\Closed;
+use EugeneErg\Dialogs\CloseReason;
 use EugeneErg\Dialogs\Contracts\ListenerInterface;
 use EugeneErg\Dialogs\Engine;
 use EugeneErg\Dialogs\Incoming;
@@ -97,7 +98,7 @@ final class EngineTest extends TestCase
 
         $this->assertSame(OutcomeStatus::Finished, $outcome->status);
         $this->assertEquals(new Ordered(700), $outcome->result);
-        $this->assertEquals([new Closed($id, $this->chat, 'Ann', 'pizza', new Ordered(700))], $this->closed);
+        $this->assertEquals([new Closed($id, $this->chat, 'Ann', 'pizza', CloseReason::Finished, new Ordered(700))], $this->closed);
         $this->assertSame('Paid, we are cooking!', Messages::make($this->last()->content)->plain());
         $this->assertSame('pizza.ordered', $this->last()->name);
     }
@@ -197,6 +198,7 @@ final class EngineTest extends TestCase
             $real->dialogId,
             $real->number,
             $real->name,
+            $real->source,
             '{"spans":[{"text":"?"}],"options":[{"value":"40","label":"40 cm"},{"value":"50","label":"50 cm"}]}',
             $real->createdAt,
         ));

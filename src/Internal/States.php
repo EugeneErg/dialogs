@@ -81,6 +81,30 @@ final readonly class States
     }
 
     /**
+     * What has said a message, to know it when the person answers later.
+     */
+    public function dumpSource(ResultInterface|StepInterface $source): string
+    {
+        return $source instanceof ResultInterface
+            ? $this->dumpResult($source)
+            : $this->encode($this->dumpNamed($source, $this->catalog->steps));
+    }
+
+    /**
+     * @return StepInterface|null null when the new version of the application has no such step
+     */
+    public function makeQuestion(string $json): StepInterface|null
+    {
+        try {
+            $step = $this->makeStep($this->decode($json));
+        } catch (DataException|UnknownNameException) {
+            return null;
+        }
+
+        return $step instanceof StepInterface ? $step : null;
+    }
+
+    /**
      * Of a step or a result.
      */
     public function nameOf(ResultInterface|StepInterface $object): string
