@@ -325,6 +325,12 @@ final readonly class Engine
             return $this->press($message, $message->button);
         }
 
+        if ($message->album !== null
+            && !$this->storage->remember($message->chat, 'album ' . $message->album, $this->clock->now())
+        ) {
+            return $this->hearRest($message);
+        }
+
         $open = $this->invitation($message) ?? $this->router?->command($message);
 
         if ($open === null) {
@@ -334,6 +340,43 @@ final readonly class Engine
         $this->journalWord($message);
 
         return $this->open($open, $message);
+    }
+
+    /**
+     * The first message of the album has been answered. The rest are for a step that gathers files, and nobody else: to ask
+     * again after each photo is to scold a person for what they have done right.
+     */
+    private function hearRest(Incoming $message): Outcome
+    {
+        $question = $message->replyTo === null ? null : $this->storage->findSent($message->chat, $message->replyTo);
+
+        foreach ($this->storage->findActive($message->chat) as $dialog) {
+            $isIts = $question === null ? $this->isRemembered($dialog, $message) : $question->dialogId === $dialog->id;
+
+            if (!$isIts || $dialog->state === null || !$this->isOf($dialog, $message)) {
+                continue;
+            }
+
+            $state = $this->states->make($dialog->state);
+            $turn = $this->turn($dialog, $message);
+
+            foreach ($message->parts as $part) {
+                $advance = $part instanceof Text ? null : $this->machine->send($state, $part, $turn);
+
+                if ($advance !== null) {
+                    $this->journalAnswer($dialog, $this->states->nameOf($state->step()), $message);
+
+                    return $this->take($dialog, $advance, $state, $message);
+                }
+            }
+
+            break;
+        }
+
+        // the first one could be an answer to a step that is Sensitive, and nobody remembers it here
+        $this->journal?->heard(new Heard($message->withoutParts(), isHidden: true));
+
+        return new Outcome(OutcomeStatus::Ignored);
     }
 
     /**

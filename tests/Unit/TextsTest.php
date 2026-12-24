@@ -212,9 +212,10 @@ final class TextsTest extends TestCase
     #[Test]
     public function aHiddenMessageKeepsItsLanguage(): void
     {
-        $message = new Incoming($this->chat(), '1', 'Ann', $this->clock->now(), [new Text('secret')], language: 'ru');
+        $message = new Incoming($this->chat(), '1', 'Ann', $this->clock->now(), [new Text('secret')], language: 'ru', album: 'A');
 
-        $this->assertSame([[], 'ru'], [$message->withoutParts()->parts, $message->withoutParts()->language]);
+        $hidden = $message->withoutParts();
+        $this->assertSame([[], 'ru', 'A'], [$hidden->parts, $hidden->language, $hidden->album]);
     }
 
     /**
