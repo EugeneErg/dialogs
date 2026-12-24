@@ -4,23 +4,23 @@ declare(strict_types=1);
 
 namespace EugeneErg\Dialogs\Tests\Support\Pizza;
 
-use EugeneErg\Dialogs\Scenario\StepInterface;
+use EugeneErg\Dialogs\Attributes\RemindAfter;
+use EugeneErg\Dialogs\Attributes\Step;
+use EugeneErg\Dialogs\Contracts\StepInterface;
+use EugeneErg\Dialogs\Message\Message;
 
-use function is_string;
-
+#[Step('pizza.address')]
+#[RemindAfter('PT1H')]
 final readonly class AskAddress implements StepInterface
 {
-    public function __construct(public string $size)
-    {
+    public function __construct(
+        public int $pizza,
+        public Size $size,
+    ) {
     }
 
-    public static function fromArray(array $data): self
+    public function message(): Message
     {
-        return new self(is_string($data['size']) ? $data['size'] : '');
-    }
-
-    public function jsonSerialize(): array
-    {
-        return ['size' => $this->size];
+        return Message::text("A pizza of {$this->size->label()}. Where to?");
     }
 }

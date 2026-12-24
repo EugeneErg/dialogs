@@ -1,5 +1,9 @@
 # dialogs
 
+> **This page is about 0.2, the released version.** The library is being written anew for 0.3: the code in `main` is not
+> finished and works in another way. What it will be is in
+> [the specification](https://github.com/EugeneErg/dialogs/blob/main/docs/specification.md) (in Russian).
+
 Scripted dialogs with people in messengers, for PHP 8.3+: an order, a survey, a confirmation. You write the script; the
 package remembers where everybody has stopped, handles replies to earlier questions, and loses no message. It knows
 nothing of any messenger, framework or database.
@@ -42,7 +46,7 @@ final readonly class PizzaScenario implements ScenarioInterface
 ```
 
 A step holds data, not a text: `ChannelInterface` makes a text and buttons out of it, its own for every messenger. The
-whole scenario is in [tests/Support/Pizza](tests/Support/Pizza); a bot that works, with a storage in SQLite and a
+whole scenario is in [tests/Support/Pizza](https://github.com/EugeneErg/dialogs/tree/v0.2.0/tests/Support/Pizza); a bot that works, with a storage in SQLite and a
 channel for Telegram, is in [examples/telegram-sign-in](examples/telegram-sign-in).
 
 ## Running it

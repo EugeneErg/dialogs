@@ -4,51 +4,45 @@ declare(strict_types=1);
 
 namespace EugeneErg\Dialogs\Tests\Support\Pizza;
 
-use EugeneErg\Dialogs\Chat;
-use EugeneErg\Dialogs\Scenario\Ask;
-use EugeneErg\Dialogs\Scenario\Finish;
-use EugeneErg\Dialogs\Scenario\ScenarioInterface;
-use EugeneErg\Dialogs\Scenario\SwitchTo;
-use EugeneErg\Dialogs\Scenario\Transition;
-use EugeneErg\Dialogs\Scenario\Turn;
-use RuntimeException;
+use EugeneErg\Dialogs\Attributes\Scenario;
+use EugeneErg\Dialogs\Input\Silence;
+use EugeneErg\Dialogs\Transition\Repeat;
 
-use function in_array;
-
-final readonly class PizzaScenario implements ScenarioInterface
+/**
+ * The one of docs/specification.md.
+ */
+#[Scenario('pizza')]
+final readonly class PizzaScenario
 {
-    public static function steps(): array
+    /**
+     * @param string $area where we deliver
+     */
+    public function __construct(private string $area = 'Main street')
     {
-        return ['size' => AskSize::class, 'address' => AskAddress::class, 'bye' => Bye::class];
     }
 
-    public function start(Chat $chat, array $context): Transition
+    public function start(PizzaStart $start): AskSize
     {
-        return new Ask(new AskSize());
+        return new AskSize($start->pizza);
     }
 
-    public function answer(Turn $turn): Transition
+    public function size(AskSize $step, Size $size): AskAddress
     {
-        $text = $turn->message->text ?? '';
+        return new AskAddress($step->pizza, $size);
+    }
 
-        if ($text === 'fail') {
-            throw new RuntimeException('The scenario has failed.');
-        }
+    public function address(AskAddress $step, string $address): OutOfArea|WaitPayment
+    {
+        return str_starts_with($address, $this->area) ? new WaitPayment($step->pizza * 100) : new OutOfArea($address);
+    }
 
-        if ($text === 'human') {
-            return new SwitchTo('support', ['from' => 'pizza']);
-        }
+    public function paid(WaitPayment $step, OrderPaid $event): Ordered
+    {
+        return new Ordered($event->order);
+    }
 
-        if ($turn->step instanceof AskAddress) {
-            return new Finish(
-                ['size' => $turn->step->size, 'address' => $text, 'context' => $turn->context],
-                new Bye(),
-                asReply: true,
-            );
-        }
-
-        return in_array($text, ['30', '40'], true)
-            ? new Ask(new AskAddress($text), asReply: true)
-            : new Ask(new AskSize(again: true));
+    public function silence(AskAddress|AskSize $step, Silence $silence): Abandoned|Repeat
+    {
+        return $step instanceof AskSize && $silence->number === 1 ? new Repeat('Are you here?') : new Abandoned();
     }
 }

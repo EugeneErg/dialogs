@@ -4,7 +4,6 @@
   "type": "project",
   "license": "MIT",
   "repositories": [
-    {"type": "path", "url": "../..", "options": {"versions": {"eugene-erg/dialogs": "0.2.0"}}},
     {"type": "vcs", "url": "https://github.com/EugeneErg/auths", "no-api": true}
   ],
   "require": {
