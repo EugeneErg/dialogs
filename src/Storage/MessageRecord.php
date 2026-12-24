@@ -17,6 +17,8 @@ final readonly class MessageRecord
      * @param int $number of the question in the dialog
      * @param string $name of the step or the result that says it
      * @param string $content JSON
+     * @param string|null $replyTo the id in the messenger of the message to quote
+     * @param list<string> $sentIds the ids in the messenger, in the order of sending: a long message goes in parts
      */
     public function __construct(
         public string $id,
@@ -26,6 +28,8 @@ final readonly class MessageRecord
         public string $name,
         public string $content,
         public DateTimeImmutable $createdAt,
+        public string|null $replyTo = null,
+        public array $sentIds = [],
     ) {
     }
 }

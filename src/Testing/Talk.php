@@ -222,7 +222,7 @@ final class Talk
     public function assertSaid(string $text): self
     {
         $last = $this->messages[array_key_last($this->messages) ?? 0] ?? null;
-        Assert::assertStringContainsString($text, $last->text ?? '');
+        Assert::assertStringContainsString($text, $last?->plain() ?? '');
 
         return $this;
     }

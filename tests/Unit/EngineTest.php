@@ -98,7 +98,7 @@ final class EngineTest extends TestCase
         $this->assertSame(OutcomeStatus::Finished, $outcome->status);
         $this->assertEquals(new Ordered(700), $outcome->result);
         $this->assertEquals([new Closed($id, $this->chat, 'Ann', 'pizza', new Ordered(700))], $this->closed);
-        $this->assertSame('Paid, we are cooking!', Messages::make($this->last()->content)->text);
+        $this->assertSame('Paid, we are cooking!', Messages::make($this->last()->content)->plain());
         $this->assertSame('pizza.ordered', $this->last()->name);
     }
 
@@ -197,7 +197,7 @@ final class EngineTest extends TestCase
             $real->dialogId,
             $real->number,
             $real->name,
-            '{"text":"?","options":[{"value":"40","label":"40 cm"},{"value":"50","label":"50 cm"}]}',
+            '{"spans":[{"text":"?"}],"options":[{"value":"40","label":"40 cm"},{"value":"50","label":"50 cm"}]}',
             $real->createdAt,
         ));
 

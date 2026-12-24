@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Dialogs;
 
 use DateTimeImmutable;
+use EugeneErg\Dialogs\Input\Files;
 use EugeneErg\Dialogs\Input\Text;
 
 /**
@@ -18,6 +19,8 @@ final readonly class Incoming
      * @param DateTimeImmutable $sentAt when the person did it, not when it has come to us
      * @param list<object> $parts Text and the like; a channel and an application may have parts of their own
      * @param string|null $button the mark of the pressed button, as it was given to the channel
+     * @param string|null $messageId of the message, to quote it; a press of a button has none
+     * @param string|null $replyTo the id of our message the person replies to
      */
     public function __construct(
         public Chat $chat,
@@ -26,14 +29,23 @@ final readonly class Incoming
         public DateTimeImmutable $sentAt,
         public array $parts = [],
         public string|null $button = null,
+        public string|null $messageId = null,
+        public string|null $replyTo = null,
     ) {
     }
 
+    /**
+     * What is written in the message, or under its files.
+     */
     public function text(): string|null
     {
         foreach ($this->parts as $part) {
             if ($part instanceof Text) {
                 return $part->value;
+            }
+
+            if ($part instanceof Files && $part->caption !== '') {
+                return $part->caption;
             }
         }
 

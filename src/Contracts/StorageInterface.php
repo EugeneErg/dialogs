@@ -58,7 +58,26 @@ interface StorageInterface
     public function findMessage(string $id): MessageRecord|null;
 
     /**
-     * Adds what is said to a person.
+     * The message by the id of any of its parts in the messenger.
+     */
+    public function findSent(Chat $chat, string $sentId): MessageRecord|null;
+
+    /**
+     * All the messages that ask the question: it may have been repeated.
+     *
+     * @return list<MessageRecord>
+     */
+    public function findQuestion(string $dialogId, int $number): array;
+
+    /**
+     * Adds what is said to a person. Messages of a chat are sent in the order they were added.
      */
     public function addMessage(MessageRecord $message): void;
+
+    /**
+     * Asks to take the buttons of a message away once it is sent.
+     *
+     * @param string|null $chosen the answer to write in place of them
+     */
+    public function addEdit(string $messageId, string|null $chosen): void;
 }

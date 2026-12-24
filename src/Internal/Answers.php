@@ -81,7 +81,7 @@ final readonly class Answers
     /**
      * @param list<Option> $options
      */
-    private static function findOption(string $text, array $options): Option|null
+    public static function findOption(string $text, array $options): Option|null
     {
         foreach ($options as $option) {
             if (mb_strtolower(trim($option->label)) === mb_strtolower($text)) {
