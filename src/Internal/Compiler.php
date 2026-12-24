@@ -258,6 +258,10 @@ final class Compiler
                 } elseif (is_a($target, ResultInterface::class, true)) {
                     $this->register('result', new ReflectionClass($target), Result::class);
                     array_push($this->problems, ...Records::problems($target));
+
+                    foreach (Records::unforgettable($target) as $field) {
+                        $this->problems[] = sprintf('%s::$%s is Sensitive: give it a default or let it be null', $target, $field);
+                    }
                 } elseif (in_array($target, [Repeat::class, Back::class, Pass::class], true)) {
                     if ($method === $blueprint->startMethod) {
                         $this->problems[] = sprintf('%s: at the start there is nothing to repeat', $where);

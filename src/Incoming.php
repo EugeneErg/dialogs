@@ -21,6 +21,7 @@ final readonly class Incoming
      * @param string|null $button the mark of the pressed button, as it was given to the channel
      * @param string|null $messageId of the message, to quote it; a press of a button has none
      * @param string|null $replyTo the id of our message the person replies to
+     * @param string|null $invitation the code of a link made by Engine::invite()
      */
     public function __construct(
         public Chat $chat,
@@ -31,7 +32,25 @@ final readonly class Incoming
         public string|null $button = null,
         public string|null $messageId = null,
         public string|null $replyTo = null,
+        public string|null $invitation = null,
     ) {
+    }
+
+    /**
+     * The same event with nothing of what was said.
+     */
+    public function withoutParts(): self
+    {
+        return new self(
+            $this->chat,
+            $this->eventId,
+            $this->person,
+            $this->sentAt,
+            [],
+            $this->button,
+            $this->messageId,
+            $this->replyTo,
+        );
     }
 
     /**

@@ -7,6 +7,7 @@ namespace EugeneErg\Dialogs\Contracts;
 use DateTimeImmutable;
 use EugeneErg\Dialogs\Chat;
 use EugeneErg\Dialogs\Storage\DialogRecord;
+use EugeneErg\Dialogs\Storage\InvitationRecord;
 use EugeneErg\Dialogs\Storage\MessageRecord;
 
 /**
@@ -92,4 +93,17 @@ interface StorageInterface
      * @param string|null $chosen the answer to write in place of them
      */
     public function addEdit(string $messageId, string|null $chosen): void;
+
+    /**
+     * Called outside atomically(): nobody knows the chat yet.
+     */
+    public function addInvitation(InvitationRecord $invitation): void;
+
+    /**
+     * Gives an invitation and deletes it. Two people may open one link at the same moment in two chats, and only one of
+     * them gets it. When the work is rolled back, the invitation is there again.
+     *
+     * @return InvitationRecord|null null when there is none, or its time has passed
+     */
+    public function takeInvitation(string $hash, DateTimeImmutable $now): InvitationRecord|null;
 }

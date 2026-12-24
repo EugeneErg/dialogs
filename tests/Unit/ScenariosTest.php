@@ -8,6 +8,7 @@ use EugeneErg\Dialogs\Attributes\ExactAnswer;
 use EugeneErg\Dialogs\Attributes\RemindAfter;
 use EugeneErg\Dialogs\Attributes\Result;
 use EugeneErg\Dialogs\Attributes\Scenario;
+use EugeneErg\Dialogs\Attributes\Sensitive;
 use EugeneErg\Dialogs\Attributes\Step;
 use EugeneErg\Dialogs\Contracts\ResultInterface;
 use EugeneErg\Dialogs\Contracts\StepInterface;
@@ -104,6 +105,10 @@ final class ScenariosTest extends TestCase
         yield 'silence cannot be passed' => [[PassScenario::class], 'only a message of a person can be passed'];
 
         yield 'any text for a consent' => [[ExactScenario::class], 'wants an exact answer, and the scenario takes any text'];
+
+        yield 'a secret a result cannot do without' => [[SecretScenario::class], 'SecretDone::$card is Sensitive: give it a default'];
+
+        yield 'a secret nobody would find' => [[SecretScenario::class], 'SecretDone::$box: say Sensitive here, not inside'];
 
         yield 'data that cannot be stored' => [[ServiceScenario::class], 'AskService::$scenarios'];
     }
@@ -279,6 +284,40 @@ final readonly class SameStepNameScenario
     public function answer(Ask|AskAgain $step, string $text): AskAgain|Done
     {
         return $step instanceof Ask ? new AskAgain() : new Done();
+    }
+}
+
+final readonly class SecretBox
+{
+    public function __construct(#[Sensitive] public string|null $card)
+    {
+    }
+}
+
+#[Result('secret.done')]
+final readonly class SecretDone implements ResultInterface
+{
+    public function __construct(#[Sensitive] public string $card, public SecretBox $box)
+    {
+    }
+
+    public function message(): Message|null
+    {
+        return null;
+    }
+}
+
+#[Scenario('secret')]
+final readonly class SecretScenario
+{
+    public function start(Go $start): Ask
+    {
+        return new Ask();
+    }
+
+    public function one(Ask $step, string $text): SecretDone
+    {
+        return new SecretDone($text, new SecretBox($text));
     }
 }
 
