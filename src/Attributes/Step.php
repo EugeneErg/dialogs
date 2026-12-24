@@ -12,7 +12,11 @@ use Attribute;
 #[Attribute(Attribute::TARGET_CLASS)]
 final readonly class Step
 {
-    public function __construct(public string $name)
+    /**
+     * @param list<string> $was the names it had before, or those of the steps that are no more: a dialog that stands on
+     *                          one of them goes on from here. UpgradeInterface makes its data suit
+     */
+    public function __construct(public string $name, public array $was = [])
     {
     }
 }

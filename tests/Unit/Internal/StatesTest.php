@@ -15,6 +15,7 @@ use EugeneErg\Dialogs\Internal\States;
 use EugeneErg\Dialogs\Message\Message;
 use EugeneErg\Dialogs\Scenarios;
 use EugeneErg\Dialogs\Tests\Support\Pizza\OutOfArea;
+use EugeneErg\Dialogs\Tests\Support\Pizza\PizzaScenario;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -70,6 +71,19 @@ final class StatesTest extends TestCase
             '[{"scenario":"prices","step":{"name":"old","data":[]},"history":[]}]',
             UnknownNameException::class,
         ];
+    }
+
+    /**
+     * The step has moved to another scenario: there is no method that would take an answer.
+     */
+    #[Test]
+    public function aStepOfAnotherScenarioIsAnError(): void
+    {
+        $states = new States((new Scenarios([PricesScenario::class, PizzaScenario::class]))->catalog);
+
+        $this->expectException(DataException::class);
+        $this->expectExceptionMessage('does not know the step');
+        $states->make('[{"scenario":"pizza","step":{"name":"prices.ask","data":{"prices":[]}},"history":[]}]');
     }
 
     #[Test]

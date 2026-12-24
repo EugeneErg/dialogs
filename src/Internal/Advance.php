@@ -18,12 +18,17 @@ use LogicException;
  */
 final readonly class Advance
 {
+    /**
+     * @param list<class-string> $through the starts, steps and results on the way: those of inner scenarios are not seen
+     *                                    otherwise
+     */
     public function __construct(
         public Message|null $message,
         public State|null $state,
         public ResultInterface|null $result = null,
         public CloseReason|null $reason = null,
         public bool $isPassed = false,
+        public array $through = [],
     ) {
     }
 

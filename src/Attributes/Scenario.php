@@ -12,7 +12,10 @@ use Attribute;
 #[Attribute(Attribute::TARGET_CLASS)]
 final readonly class Scenario
 {
-    public function __construct(public string $name)
+    /**
+     * @param list<string> $was the names it had before, or those of the scenarios it goes on for
+     */
+    public function __construct(public string $name, public array $was = [])
     {
     }
 }

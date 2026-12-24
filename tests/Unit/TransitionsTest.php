@@ -16,6 +16,7 @@ use EugeneErg\Dialogs\Exceptions\DeadOptionException;
 use EugeneErg\Dialogs\Exceptions\TooManyScenariosException;
 use EugeneErg\Dialogs\Input\Choice;
 use EugeneErg\Dialogs\Input\Unclear;
+use EugeneErg\Dialogs\Internal\Frame;
 use EugeneErg\Dialogs\Message\Message;
 use EugeneErg\Dialogs\Message\Option;
 use EugeneErg\Dialogs\Testing\Talk;
@@ -76,6 +77,22 @@ final class TransitionsTest extends TestCase
         $talk = $this->talk()->say('back')->assertAsked(new AskName());
 
         $this->assertCount(2, $talk->messages());
+    }
+
+    /**
+     * Otherwise a menu that never ends would grow in the storage.
+     */
+    #[Test]
+    public function theWayBackHasALimit(): void
+    {
+        $frame = new Frame(ProfileScenario::class, new AskStreet('0'));
+
+        for ($number = 1; $number <= 60; ++$number) {
+            $frame = $frame->to(new AskStreet((string) $number));
+        }
+
+        $this->assertCount(50, $frame->history);
+        $this->assertEquals(new AskStreet('59'), $frame->back()?->step);
     }
 
     #[Test]

@@ -7,6 +7,8 @@ namespace EugeneErg\Dialogs\Internal;
 use EugeneErg\Dialogs\Contracts\StepInterface;
 use EugeneErg\Dialogs\Contracts\SubdialogInterface;
 
+use function array_slice;
+
 /**
  * One scenario of a dialog: that of a subdialog lies over the one that has called it.
  *
@@ -14,6 +16,11 @@ use EugeneErg\Dialogs\Contracts\SubdialogInterface;
  */
 final readonly class Frame
 {
+    /**
+     * How far one may go back. A menu that never ends must not grow in the storage for ever.
+     */
+    private const int HISTORY = 50;
+
     /**
      * @param class-string $scenario
      * @param StepInterface|SubdialogInterface|null $step null only while the scenario starts
@@ -31,8 +38,16 @@ final readonly class Frame
         return new self(
             $this->scenario,
             $step,
-            $this->step === null ? [] : [...$this->history, $this->step],
+            $this->step === null ? [] : array_slice([...$this->history, $this->step], -self::HISTORY),
         );
+    }
+
+    /**
+     * @param int $steps to keep
+     */
+    public function withHistory(int $steps): self
+    {
+        return new self($this->scenario, $this->step, $steps === 0 ? [] : array_slice($this->history, -$steps));
     }
 
     public function back(): self|null

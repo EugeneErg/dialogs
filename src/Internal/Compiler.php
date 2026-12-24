@@ -78,7 +78,13 @@ final class Compiler
         $problems = array_values(array_unique($compiler->problems));
 
         return $problems === []
-            ? new Catalog($compiler->blueprints, $compiler->starts, $compiler->names['step'], $compiler->names['result'])
+            ? new Catalog(
+                $compiler->blueprints,
+                $compiler->starts,
+                $compiler->names['scenario'],
+                $compiler->names['step'],
+                $compiler->names['result'],
+            )
             : throw new InvalidScenariosException($problems);
     }
 
@@ -394,7 +400,8 @@ final class Compiler
      */
     private function register(string $kind, ReflectionClass $class, string $attribute): string
     {
-        $name = ($class->getAttributes($attribute)[0] ?? null)?->newInstance()->name ?? '';
+        $attributes = ($class->getAttributes($attribute)[0] ?? null)?->newInstance();
+        $name = $attributes->name ?? '';
 
         if ($name === '') {
             $this->problems[] = sprintf('%s has no name: add the attribute %s', $class->getName(), $attribute);
@@ -402,10 +409,12 @@ final class Compiler
             return '';
         }
 
-        $owner = $this->names[$kind][$name] ??= $class->getName();
+        foreach ([$name, ...$attributes->was ?? []] as $each) {
+            $owner = $this->names[$kind][$each] ??= $class->getName();
 
-        if ($owner !== $class->getName()) {
-            $this->problems[] = sprintf('The %s "%s" is both %s and %s', $kind, $name, $owner, $class->getName());
+            if ($owner !== $class->getName()) {
+                $this->problems[] = sprintf('The %s "%s" is both %s and %s', $kind, $each, $owner, $class->getName());
+            }
         }
 
         return $name;

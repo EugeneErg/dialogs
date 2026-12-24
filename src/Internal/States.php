@@ -62,7 +62,15 @@ final readonly class States
                 $history[] = $this->makeStep($step);
             }
 
-            $frames[] = new Frame($this->scenario($frame['scenario']), $this->makeStep($frame['step'] ?? null), $history);
+            $scenario = $this->catalog->scenarios[$frame['scenario']]
+                ?? throw new UnknownNameException('scenario', $frame['scenario']);
+            $step = $this->makeStep($frame['step'] ?? null);
+
+            if (!isset($this->catalog->blueprints[$scenario]->methods[$step::class])) {
+                throw new DataException($scenario . ' does not know the step ' . $step::class . ' of its old dialog.');
+            }
+
+            $frames[] = new Frame($scenario, $step, $history);
         }
 
         return $frames === [] ? throw new DataException('The stored state is empty.') : new State($frames);
@@ -164,20 +172,6 @@ final readonly class States
             $names[$record['name']] ?? throw new UnknownNameException($kind, $record['name']),
             $record['data'],
         );
-    }
-
-    /**
-     * @return class-string
-     */
-    private function scenario(string $name): string
-    {
-        foreach ($this->catalog->blueprints as $class => $blueprint) {
-            if ($blueprint->name === $name) {
-                return $class;
-            }
-        }
-
-        throw new UnknownNameException('scenario', $name);
     }
 
     /**
