@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace EugeneErg\Dialogs\Internal;
 
+use EugeneErg\Dialogs\Attributes\Sensitive;
 use EugeneErg\Dialogs\Contracts\ResultInterface;
 use EugeneErg\Dialogs\Contracts\StepInterface;
 use EugeneErg\Dialogs\Contracts\SubdialogInterface;
 use EugeneErg\Dialogs\Exceptions\DataException;
 use EugeneErg\Dialogs\Exceptions\UnknownNameException;
+use ReflectionClass;
 
 use function is_array;
 use function is_string;
@@ -78,7 +80,7 @@ final readonly class States
 
     public function dumpResult(ResultInterface $result): string
     {
-        return $this->encode($this->dumpNamed($result, $this->catalog->results));
+        return $this->encode(['data' => (object) Records::dumpKept($result)] + $this->dumpNamed($result, $this->catalog->results));
     }
 
     public function makeResult(string $json): ResultInterface
@@ -93,13 +95,18 @@ final readonly class States
      */
     public function dumpSource(ResultInterface|StepInterface $source): string
     {
-        return $source instanceof ResultInterface
-            ? $this->dumpResult($source)
-            : $this->encode($this->dumpNamed($source, $this->catalog->steps));
+        if ($source instanceof ResultInterface) {
+            return $this->dumpResult($source);
+        }
+
+        $record = $this->dumpNamed($source, $this->catalog->steps);
+
+        // without its secret the step is not the one the person has seen
+        return $this->encode(Records::sensitive($source::class) === [] ? $record : ['name' => $record['name']]);
     }
 
     /**
-     * @return StepInterface|null null when the new version of the application has no such step
+     * @return StepInterface|null null when the new version of the application has no such step, or it had a secret
      */
     public function makeQuestion(string $json): StepInterface|null
     {
@@ -110,6 +117,31 @@ final readonly class States
         }
 
         return $step instanceof StepInterface ? $step : null;
+    }
+
+    /**
+     * Whether the answer to it is a secret. When the new version knows no such name, nobody can say that it is not.
+     */
+    public function isSecret(string $name): bool
+    {
+        $class = $this->catalog->steps[$name] ?? $this->catalog->results[$name] ?? null;
+
+        return $class === null || (new ReflectionClass($class))->getAttributes(Sensitive::class) !== [];
+    }
+
+    /**
+     * @return array{string, string} the name of the scenario and the start as JSON
+     */
+    public function dumpStart(object $start): array
+    {
+        return [$this->scenarioOf($start), $this->encode(Records::dump($start))];
+    }
+
+    public function makeStart(string $scenario, string $json): object
+    {
+        $class = $this->catalog->scenarios[$scenario] ?? throw new UnknownNameException('scenario', $scenario);
+
+        return Records::make($this->catalog->blueprints[$class]->start, $this->decode($json));
     }
 
     /**

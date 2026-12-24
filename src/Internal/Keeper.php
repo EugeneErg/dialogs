@@ -6,10 +6,12 @@ namespace EugeneErg\Dialogs\Internal;
 
 use EugeneErg\Dialogs\Closed;
 use EugeneErg\Dialogs\CloseReason;
+use EugeneErg\Dialogs\Contracts\JournalInterface;
 use EugeneErg\Dialogs\Contracts\ListenerInterface;
 use EugeneErg\Dialogs\Contracts\ResultInterface;
 use EugeneErg\Dialogs\Contracts\StorageInterface;
 use EugeneErg\Dialogs\Incoming;
+use EugeneErg\Dialogs\Journal\Said;
 use EugeneErg\Dialogs\Message\AfterAnswer;
 use EugeneErg\Dialogs\Message\Option;
 use EugeneErg\Dialogs\Outcome;
@@ -33,6 +35,7 @@ final readonly class Keeper
         private Machine $machine,
         private States $states,
         private ListenerInterface|null $listener,
+        private JournalInterface|null $journal,
     ) {
     }
 
@@ -78,6 +81,14 @@ final readonly class Keeper
 
         if ($advance->message !== null) {
             $source = $advance->result ?? $advance->step();
+            $this->journal?->said(new Said(
+                $dialog->chat,
+                $dialog->id,
+                $dialog->user,
+                $this->states->nameOf($source),
+                $advance->message,
+                $now,
+            ));
             $this->storage->addMessage(new MessageRecord(
                 bin2hex(random_bytes(12)),
                 $dialog->chat,

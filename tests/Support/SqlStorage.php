@@ -8,10 +8,12 @@ use DateTimeImmutable;
 use DateTimeZone;
 use EugeneErg\Dialogs\Channel\Reason;
 use EugeneErg\Dialogs\Chat;
+use EugeneErg\Dialogs\Contracts\ForgetInterface;
 use EugeneErg\Dialogs\Contracts\OutboxStorageInterface;
 use EugeneErg\Dialogs\Contracts\StorageInterface;
 use EugeneErg\Dialogs\Storage\DialogRecord;
 use EugeneErg\Dialogs\Storage\EditRecord;
+use EugeneErg\Dialogs\Storage\InvitationRecord;
 use EugeneErg\Dialogs\Storage\MessageRecord;
 use PDO;
 use PDOStatement;
@@ -23,11 +25,11 @@ use function is_string;
 /**
  * SQLite, or PostgreSQL when the environment has DIALOGS_DSN.
  */
-final readonly class SqlStorage implements OutboxStorageInterface, StorageInterface
+final readonly class SqlStorage implements ForgetInterface, OutboxStorageInterface, StorageInterface
 {
     private const string TIME = 'Y-m-d H:i:s.u';
 
-    private function __construct(private PDO $pdo)
+    private function __construct(public PDO $pdo)
     {
     }
 
@@ -44,6 +46,10 @@ final readonly class SqlStorage implements OutboxStorageInterface, StorageInterf
             DROP TABLE IF EXISTS dialogs;
             DROP TABLE IF EXISTS messages;
             DROP TABLE IF EXISTS sent;
+            DROP TABLE IF EXISTS invitations;
+            CREATE TABLE invitations (
+                hash TEXT PRIMARY KEY, scenario TEXT NOT NULL, start TEXT NOT NULL, expires_at TEXT NOT NULL
+            );
             CREATE TABLE events (
                 channel TEXT NOT NULL, address TEXT NOT NULL, id TEXT NOT NULL, handled INTEGER NOT NULL,
                 failures INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (channel, address, id)
@@ -271,6 +277,53 @@ final readonly class SqlStorage implements OutboxStorageInterface, StorageInterf
         );
     }
 
+    public function addInvitation(InvitationRecord $invitation): void
+    {
+        $this->run('INSERT INTO invitations VALUES (:hash, :scenario, :start, :expires)', [
+            'hash' => $invitation->hash,
+            'scenario' => $invitation->scenario,
+            'start' => $invitation->start,
+            'expires' => $this->time($invitation->expiresAt),
+        ]);
+    }
+
+    public function takeInvitation(string $hash, DateTimeImmutable $now): InvitationRecord|null
+    {
+        $row = $this->rows(
+            'DELETE FROM invitations WHERE hash = :hash AND expires_at > :now RETURNING *',
+            ['hash' => $hash, 'now' => $this->time($now)],
+        )[0] ?? null;
+
+        return $row === null ? null : new InvitationRecord(
+            (string) $row['hash'],
+            (string) $row['scenario'],
+            (string) $row['start'],
+            $this->makeTime((string) $row['expires_at']),
+        );
+    }
+
+    public function forget(DateTimeImmutable $before): void
+    {
+        $this->forgetDialogs('state IS NULL AND asked_at < :before', ['before' => $this->time($before)]);
+        $this->run('DELETE FROM events WHERE at < :before', ['before' => $this->time($before)]);
+        $this->run('DELETE FROM invitations WHERE expires_at < :before', ['before' => $this->time($before)]);
+    }
+
+    public function forgetChat(Chat $chat): void
+    {
+        $this->forgetDialogs('channel = :channel AND address = :address', $this->chat($chat));
+    }
+
+    public function forgetPerson(string $channel, string $person): void
+    {
+        $this->forgetDialogs('channel = :channel AND person = :person', ['channel' => $channel, 'person' => $person]);
+    }
+
+    public function forgetUser(string $user): void
+    {
+        $this->forgetDialogs('user_id = :user', ['user' => $user]);
+    }
+
     public function lease(DateTimeImmutable $now, DateTimeImmutable $until, Chat|null $chat): MessageRecord|null
     {
         return $this->messages($this->rows(
@@ -354,6 +407,21 @@ final readonly class SqlStorage implements OutboxStorageInterface, StorageInterf
         )[0] ?? null;
 
         return $row === null ? null : $this->findMessage((string) $row['id']);
+    }
+
+    /**
+     * @param array<string, string> $parameters
+     */
+    private function forgetDialogs(string $where, array $parameters): void
+    {
+        foreach ($this->rows('SELECT id, channel, address FROM dialogs WHERE ' . $where, $parameters) as $row) {
+            $this->atomically(new Chat((string) $row['channel'], (string) $row['address']), function () use ($row): void {
+                $id = ['id' => $row['id']];
+                $this->run('DELETE FROM sent WHERE message_id IN (SELECT id FROM messages WHERE dialog_id = :id)', $id);
+                $this->run('DELETE FROM messages WHERE dialog_id = :id', $id);
+                $this->run('DELETE FROM dialogs WHERE id = :id', $id);
+            });
+        }
     }
 
     /**

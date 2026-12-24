@@ -9,10 +9,12 @@ use DateTimeImmutable;
 use DomainException;
 use EugeneErg\Dialogs\Channel\Reason;
 use EugeneErg\Dialogs\Chat;
+use EugeneErg\Dialogs\Contracts\ForgetInterface;
 use EugeneErg\Dialogs\Contracts\OutboxStorageInterface;
 use EugeneErg\Dialogs\Contracts\StorageInterface;
 use EugeneErg\Dialogs\Storage\DialogRecord;
 use EugeneErg\Dialogs\Storage\EditRecord;
+use EugeneErg\Dialogs\Storage\InvitationRecord;
 use EugeneErg\Dialogs\Storage\MessageRecord;
 use Throwable;
 
@@ -22,7 +24,7 @@ use function sprintf;
 use const SIGKILL;
 
 /**
- * The promises of StorageInterface and OutboxStorageInterface, for a PHPUnit test of any implementation. Every test begins with empty tables.
+ * The promises of StorageInterface, OutboxStorageInterface and ForgetInterface, for a PHPUnit test of any implementation. Every test begins with empty tables.
  */
 trait StoragePromises
 {
@@ -43,6 +45,11 @@ trait StoragePromises
      * As storageOfAnotherProcess().
      */
     abstract protected function outboxOfAnotherProcess(): OutboxStorageInterface;
+
+    /**
+     * Of the same tables as storage(); it may be the same object.
+     */
+    abstract protected function cleaner(): ForgetInterface;
 
     public function testAWorkGivesItsResultAndIsSaved(): void
     {
@@ -332,6 +339,115 @@ trait StoragePromises
         self::assertEquals($this->message(2), $this->lease());
     }
 
+    public function testAnInvitationWorksOnceAndInTime(): void
+    {
+        [$good, $old, $open] = [$this->invitation(1, 60), $this->invitation(2, 60), $this->invitation(3, 60)];
+
+        foreach ([$good, $old, $open] as $invitation) {
+            $this->storage()->addInvitation($invitation);
+        }
+
+        $take = fn (InvitationRecord $invitation, int $at): InvitationRecord|null => $this->storage()->atomically(
+            $this->chat(),
+            fn (): InvitationRecord|null => $this->storage()->takeInvitation($invitation->hash, $this->moment($at)),
+        );
+
+        self::assertEquals($good, $take($good, 59));
+        self::assertNull($take($good, 59));
+        self::assertNull($take($old, 60), 'its time has passed');
+        self::assertNull($take($this->invitation(4, 60), 0));
+
+        try {
+            $this->storage()->atomically($this->chat(), function () use ($open): never {
+                self::assertNotNull($this->storage()->takeInvitation($open->hash, $this->now()));
+
+                throw new DomainException('stop');
+            });
+        } catch (DomainException) {
+        }
+
+        self::assertNotNull($take($open, 0), 'the work was rolled back, and the link works');
+    }
+
+    /**
+     * Four people open one link at the same moment, each in a chat of their own: no lock of a chat helps here.
+     */
+    public function testOneInvitationIsForOne(): void
+    {
+        for ($id = 1; $id <= 10; ++$id) {
+            $this->storage()->addInvitation($this->invitation($id, 60));
+        }
+
+        $taken = implode('', $this->inFourProcesses(function (float $begin): string {
+            $storage = $this->storageOfAnotherProcess();
+            $chat = $this->chat((string) getmypid());
+            $this->sleepUntil($begin);
+            $taken = '';
+
+            for ($id = 1; $id <= 10; ++$id) {
+                $taken .= $storage->atomically($chat, function () use ($storage, $id): string {
+                    $invitation = $storage->takeInvitation($this->invitation($id, 60)->hash, $this->now());
+                    usleep(500);
+
+                    return $invitation === null ? '' : '+';
+                });
+            }
+
+            return $taken;
+        }));
+
+        self::assertSame(str_repeat('+', 10), $taken);
+    }
+
+    public function testOldDialogsAreForgotten(): void
+    {
+        $over = $this->dialog(1, state: null, result: '{}');
+        $active = $this->dialog(2);
+        $this->save($over);
+        $this->save($active);
+        $ofActive = new MessageRecord('of2', $this->chat(), $active->id, 1, 'x', '{}', '{}', $this->now());
+        $this->addMessages($this->message(1), $ofActive);
+        $this->outbox()->addSent($this->message(1)->id, '100', $this->now());
+        $this->remember($this->chat(), 'e');
+        $this->storage()->addInvitation($this->invitation(1, 60));
+
+        // the dialog was asked for the last time in an hour
+        $this->cleaner()->forget($this->moment(3600));
+        self::assertNotNull($this->storage()->findDialog($over->id));
+        self::assertTrue($this->remember($this->chat(), 'e'), 'the event was older');
+
+        $this->cleaner()->forget($this->moment(3601));
+        self::assertNull($this->storage()->findDialog($over->id));
+        self::assertNull($this->storage()->findMessage($this->message(1)->id));
+        self::assertNull($this->storage()->findSent($this->chat(), '100'));
+        self::assertNotNull($this->storage()->findDialog($active->id), 'it goes on');
+        self::assertNotNull($this->storage()->findMessage('of2'));
+    }
+
+    public function testAPersonIsForgotten(): void
+    {
+        $dialogs = [
+            1 => $this->dialog(1, person: 'Ann', user: '5'),
+            2 => $this->dialog(2, chat: $this->chat('8'), person: 'Ann'),
+            3 => $this->dialog(3, chat: $this->chat('7', 'whatsapp'), person: 'Ann'),
+            4 => $this->dialog(4, person: 'Bob'),
+            5 => $this->dialog(5, chat: $this->chat('8', 'whatsapp'), person: 'Bob', user: '5'),
+        ];
+
+        foreach ([
+            [fn () => $this->cleaner()->forgetChat($this->chat()), [2, 3, 5]],
+            [fn () => $this->cleaner()->forgetPerson('telegram', 'Ann'), [3, 4, 5]],
+            [fn () => $this->cleaner()->forgetUser('5'), [2, 3, 4]],
+        ] as [$forget, $left]) {
+            array_map($this->save(...), $dialogs);
+            $forget();
+            self::assertSame($left, array_keys(array_filter(
+                $dialogs,
+                fn (DialogRecord $dialog): bool => $this->storage()->findDialog($dialog->id) !== null,
+            )));
+        }
+    }
+
     /**
      * Four senders at once: every message is taken by one of them, and in the order of its chat.
      */
@@ -351,6 +467,11 @@ trait StoragePromises
             $expected = array_map(fn (int $id): string => $this->message($id)->id, range($chat, 40, 5));
             self::assertSame($expected, array_values(array_intersect($ids, $expected)), 'the order of the chat is kept');
         }
+    }
+
+    private function invitation(int $id, int $seconds): InvitationRecord
+    {
+        return new InvitationRecord(hash('sha256', (string) $id), 'pizza', '{"pizza":7}', $this->moment($seconds));
     }
 
     private function takeMessages(float $begin): string

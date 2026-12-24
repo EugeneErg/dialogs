@@ -8,6 +8,7 @@ use BackedEnum;
 use DateTimeImmutable;
 use DateTimeZone;
 use EugeneErg\Dialogs\Attributes\Items;
+use EugeneErg\Dialogs\Attributes\Sensitive;
 use EugeneErg\Dialogs\Contracts\UpgradeInterface;
 use EugeneErg\Dialogs\Exceptions\DataException;
 use ReflectionClass;
@@ -81,6 +82,72 @@ final readonly class Records
         }
 
         return $problems;
+    }
+
+    /**
+     * Fields that must not outlive the dialog.
+     *
+     * @param class-string $class
+     *
+     * @return list<string>
+     */
+    public static function sensitive(string $class): array
+    {
+        $names = [];
+
+        foreach ((new ReflectionClass($class))->getConstructor()?->getParameters() ?? [] as $parameter) {
+            if ($parameter->getAttributes(Sensitive::class) !== []) {
+                $names[] = $parameter->getName();
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * Fields that cannot be left out.
+     *
+     * @param class-string $class
+     *
+     * @return list<string>
+     */
+    public static function unforgettable(string $class): array
+    {
+        $names = [];
+
+        foreach ((new ReflectionClass($class))->getConstructor()?->getParameters() ?? [] as $parameter) {
+            $isSensitive = in_array($parameter->getName(), self::sensitive($class), true);
+
+            if ($isSensitive && !$parameter->isDefaultValueAvailable() && !$parameter->allowsNull()) {
+                $names[] = $parameter->getName();
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * What may be kept when the dialog is over.
+     *
+     * @return array<string, mixed>
+     */
+    public static function dumpKept(object $object): array
+    {
+        $data = self::dump($object);
+
+        foreach ((new ReflectionClass($object))->getConstructor()?->getParameters() ?? [] as $parameter) {
+            if (!in_array($parameter->getName(), self::sensitive($object::class), true)) {
+                continue;
+            }
+
+            if ($parameter->isDefaultValueAvailable()) {
+                unset($data[$parameter->getName()]);
+            } else {
+                $data[$parameter->getName()] = null;
+            }
+        }
+
+        return $data;
     }
 
     /**
@@ -207,6 +274,10 @@ final readonly class Records
     {
         if ($type === DateTimeImmutable::class || is_a($type, BackedEnum::class, true)) {
             return [];
+        }
+
+        if (class_exists($type) && self::sensitive($type) !== []) {
+            return [sprintf('%s: say Sensitive here, not inside %s', $where, $type)];
         }
 
         return class_exists($type) && (new ReflectionClass($type))->isUserDefined()

@@ -8,6 +8,7 @@ use DateInterval;
 use DateTimeImmutable;
 use EugeneErg\Dialogs\Channel\Reason;
 use EugeneErg\Dialogs\Contracts\InterpreterInterface;
+use EugeneErg\Dialogs\Contracts\JournalInterface;
 use EugeneErg\Dialogs\Contracts\ListenerInterface;
 use EugeneErg\Dialogs\Contracts\RouterInterface;
 use EugeneErg\Dialogs\Contracts\StepInterface;
@@ -28,10 +29,12 @@ use EugeneErg\Dialogs\Internal\Reminders;
 use EugeneErg\Dialogs\Internal\State;
 use EugeneErg\Dialogs\Internal\States;
 use EugeneErg\Dialogs\Internal\UnclearException;
+use EugeneErg\Dialogs\Journal\Heard;
 use EugeneErg\Dialogs\Message\Option;
 use EugeneErg\Dialogs\Routing\Mode;
 use EugeneErg\Dialogs\Routing\Open;
 use EugeneErg\Dialogs\Storage\DialogRecord;
+use EugeneErg\Dialogs\Storage\InvitationRecord;
 use EugeneErg\Dialogs\Storage\MessageRecord;
 use Psr\Clock\ClockInterface;
 use Throwable;
@@ -61,6 +64,7 @@ final readonly class Engine
      * @param RouterInterface|null $router without it only the application begins dialogs
      * @param UsersInterface|null $users without it a dialog knows only the user given to start()
      * @param InterpreterInterface|null $interpreter without it only exact answers are taken
+     * @param JournalInterface|null $journal without it nobody keeps the talk
      * @param DateInterval $idle after this time without an answer a dialog no longer takes texts of the chat: a "hello"
      *                           next month is not an answer to a forgotten question. Its buttons still work
      * @param int $attempts how many times an event may fail before it is put aside
@@ -73,12 +77,13 @@ final readonly class Engine
         private UsersInterface|null $users = null,
         ListenerInterface|null $listener = null,
         private InterpreterInterface|null $interpreter = null,
+        private JournalInterface|null $journal = null,
         private DateInterval $idle = new DateInterval('P1D'),
         private int $attempts = 3,
     ) {
         $this->machine = new Machine($scenarios);
         $this->states = new States($scenarios->catalog);
-        $this->keeper = new Keeper($storage, $clock, $this->machine, $this->states, $listener);
+        $this->keeper = new Keeper($storage, $clock, $this->machine, $this->states, $listener, $journal);
     }
 
     /**
@@ -93,6 +98,27 @@ final readonly class Engine
             $chat,
             fn (): Outcome => $this->begin($chat, $start, $person, $user, null, null),
         );
+    }
+
+    /**
+     * Prepares a dialog for one who will come by a link: a bot cannot write first in Telegram. The channel makes a link of
+     * the code, and gives the code back in Incoming::$invitation.
+     *
+     * It is no sign-in: a link may be sent to another. Put nothing personal into the start.
+     *
+     * @param DateInterval $ttl how long the link works; it works once
+     *
+     * @return string 32 letters and digits
+     */
+    public function invite(object $start, DateInterval $ttl): string
+    {
+        $code = bin2hex(random_bytes(16));
+        [$scenario, $data] = $this->states->dumpStart($start);
+        $this->storage->addInvitation(
+            new InvitationRecord(hash('sha256', $code), $scenario, $data, $this->clock->now()->add($ttl)),
+        );
+
+        return $code;
     }
 
     /**
@@ -144,7 +170,11 @@ final readonly class Engine
 
             $this->storage->atomically(
                 $message->chat,
-                fn (): bool => $this->storage->remember($message->chat, $message->eventId, $now),
+                function () use ($message, $now): void {
+                    $this->storage->remember($message->chat, $message->eventId, $now);
+                    // it could be an answer to a step that is Sensitive
+                    $this->journal?->heard(new Heard($message->withoutParts(), isHidden: true));
+                },
             );
 
             return new Outcome(OutcomeStatus::Failed, exception: $exception);
@@ -286,9 +316,59 @@ final readonly class Engine
             return $this->press($message, $message->button);
         }
 
-        $open = $this->router?->command($message);
+        $open = $this->invitation($message) ?? $this->router?->command($message);
 
-        return $open === null ? $this->hear($message, $guess) : $this->open($open, $message);
+        if ($open === null) {
+            return $this->hear($message, $guess);
+        }
+
+        $this->journalWord($message);
+
+        return $this->open($open, $message);
+    }
+
+    /**
+     * A wrong or an old code is nothing: the message is then an ordinary one.
+     */
+    private function invitation(Incoming $message): Open|null
+    {
+        $invitation = $message->invitation === null
+            ? null
+            : $this->storage->takeInvitation(hash('sha256', $message->invitation), $this->clock->now());
+
+        return $invitation === null
+            ? null
+            : new Open($this->states->makeStart($invitation->scenario, $invitation->start));
+    }
+
+    /**
+     * What is no answer to any question.
+     */
+    private function journalWord(Incoming $message): void
+    {
+        $this->journal?->heard(new Heard(
+            $message,
+            user: $this->users?->userOf($message->chat, $message->person),
+        ));
+    }
+
+    /**
+     * @param string $asked the name of the step the person answers to: it may be not the one the dialog is at
+     */
+    private function journalAnswer(DialogRecord $dialog, string $asked, Incoming $message, string|null $chosen = null): void
+    {
+        if ($this->journal === null) {
+            return;
+        }
+
+        $isHidden = $this->states->isSecret($asked);
+        $this->journal->heard(new Heard(
+            $isHidden ? $message->withoutParts() : $message,
+            $dialog->id,
+            $this->userOf($dialog, $message),
+            $isHidden ? null : $chosen,
+            $isHidden,
+        ));
     }
 
     private function open(Open $open, Incoming $message): Outcome
@@ -375,12 +455,16 @@ final readonly class Engine
             || !$question->chat->isEqual($message->chat)
             || !$this->isOf($dialog, $message)
         ) {
+            $this->journalWord($message);
+
             return new Outcome(OutcomeStatus::Ignored);
         }
 
         $option = Messages::make($question->content)->options[$number] ?? null;
 
         if ($option === null) {
+            $this->journalWord($message);
+
             return new Outcome(OutcomeStatus::Ignored, $dialog->id);
         }
 
@@ -389,6 +473,7 @@ final readonly class Engine
         }
 
         $state = $this->states->make($dialog->state);
+        $this->journalAnswer($dialog, $question->name, $message, $option->label);
         $advance = $this->machine->press($state, $option, $this->turn($dialog, $message));
 
         return $this->take($dialog, $advance, $state, $message, $option);
@@ -402,11 +487,14 @@ final readonly class Engine
         if ($question !== null && $dialog !== null) {
             if (!$this->isOf($dialog, $message)) {
                 // in a group: a word to a question of another is no answer to one's own
+                $this->journalWord($message);
+
                 return $this->other($message);
             }
 
             if ($dialog->result !== null) {
                 // it is of that dialog, and not an answer to what goes on
+                $this->journalAnswer($dialog, $question->name, $message);
                 $open = $this->router?->reply($this->states->makeResult($dialog->result), $message);
 
                 return $open === null ? $this->other($message) : $this->open($open, $message);
@@ -424,6 +512,8 @@ final readonly class Engine
                 return $this->answer($active, $active->state, $message, $guess);
             }
         }
+
+        $this->journalWord($message);
 
         return $this->other($message);
     }
@@ -482,6 +572,8 @@ final readonly class Engine
             throw new UnclearException($dialog->id, $dialog->number, $question);
         }
 
+        $this->journalAnswer($dialog, $this->states->nameOf($state->step()), $message);
+
         // while the interpreter was thinking, another question could be asked
         $understood = $question !== null && $guess->isFor($dialog->id, $dialog->number) === true
             && $this->machine->isAnswer($state, $guess->answer ?? '') ? $guess->answer : null;
@@ -507,6 +599,8 @@ final readonly class Engine
         Incoming $message,
         string|null $text,
     ): Outcome {
+        $state = $this->states->make($json);
+        $this->journalAnswer($dialog, $question->name, $message, $message->button === null ? null : $text);
         $step = $this->states->makeQuestion($question->source);
 
         if ($step === null) {
@@ -515,7 +609,6 @@ final readonly class Engine
 
         $option = $text === null ? null : Answers::findOption(trim($text), $step->message()->options);
         $answer = $option === null ? $text : Answers::fromOption($option);
-        $state = $this->states->make($json);
         $advance = $this->machine->send($state, new Stale($step, $answer), $this->turn($dialog, $message));
 
         return $advance === null

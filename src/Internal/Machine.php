@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Dialogs\Internal;
 
 use EugeneErg\Dialogs\Attributes\ExactAnswer;
+use EugeneErg\Dialogs\Attributes\Sensitive;
 use EugeneErg\Dialogs\CloseReason;
 use EugeneErg\Dialogs\Contracts\ResultInterface;
 use EugeneErg\Dialogs\Contracts\StepInterface;
@@ -76,7 +77,7 @@ final readonly class Machine
         $step = $state->step();
         $inputs = $this->inputs($state);
 
-        if (trim($text) === '' || (new ReflectionClass($step))->getAttributes(ExactAnswer::class) !== []) {
+        if (trim($text) === '' || $this->has($step, ExactAnswer::class) || $this->has($step, Sensitive::class)) {
             return null;
         }
 
@@ -192,6 +193,14 @@ final readonly class Machine
         }
 
         return new Advance(null, null, reason: $reason);
+    }
+
+    /**
+     * @param class-string $attribute
+     */
+    private function has(StepInterface $step, string $attribute): bool
+    {
+        return (new ReflectionClass($step))->getAttributes($attribute) !== [];
     }
 
     private function hasMethod(Frame $frame, string $input): bool

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Dialogs\Tests\Unit\Testing;
 
+use EugeneErg\Dialogs\Contracts\ForgetInterface;
 use EugeneErg\Dialogs\Contracts\OutboxStorageInterface;
 use EugeneErg\Dialogs\Contracts\StorageInterface;
 use EugeneErg\Dialogs\Testing\StoragePromises;
@@ -45,6 +46,11 @@ final class StoragePromisesTest extends TestCase
     protected function outboxOfAnotherProcess(): OutboxStorageInterface
     {
         return SqlStorage::connect($this->file);
+    }
+
+    protected function cleaner(): ForgetInterface
+    {
+        return $this->storage;
     }
 
     protected function storageOfAnotherProcess(): StorageInterface
