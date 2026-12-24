@@ -7,6 +7,7 @@ namespace EugeneErg\Dialogs;
 use DateInterval;
 use DateTimeImmutable;
 use EugeneErg\Dialogs\Channel\Reason;
+use EugeneErg\Dialogs\Contracts\InterpreterInterface;
 use EugeneErg\Dialogs\Contracts\ListenerInterface;
 use EugeneErg\Dialogs\Contracts\RouterInterface;
 use EugeneErg\Dialogs\Contracts\StepInterface;
@@ -14,16 +15,19 @@ use EugeneErg\Dialogs\Contracts\StorageInterface;
 use EugeneErg\Dialogs\Contracts\UsersInterface;
 use EugeneErg\Dialogs\Input\Silence;
 use EugeneErg\Dialogs\Input\Stale;
+use EugeneErg\Dialogs\Input\Text;
 use EugeneErg\Dialogs\Input\Undelivered;
 use EugeneErg\Dialogs\Internal\Advance;
 use EugeneErg\Dialogs\Internal\Answers;
 use EugeneErg\Dialogs\Internal\Buttons;
+use EugeneErg\Dialogs\Internal\Guess;
 use EugeneErg\Dialogs\Internal\Keeper;
 use EugeneErg\Dialogs\Internal\Machine;
 use EugeneErg\Dialogs\Internal\Messages;
 use EugeneErg\Dialogs\Internal\Reminders;
 use EugeneErg\Dialogs\Internal\State;
 use EugeneErg\Dialogs\Internal\States;
+use EugeneErg\Dialogs\Internal\UnclearException;
 use EugeneErg\Dialogs\Message\Option;
 use EugeneErg\Dialogs\Routing\Mode;
 use EugeneErg\Dialogs\Routing\Open;
@@ -56,6 +60,7 @@ final readonly class Engine
     /**
      * @param RouterInterface|null $router without it only the application begins dialogs
      * @param UsersInterface|null $users without it a dialog knows only the user given to start()
+     * @param InterpreterInterface|null $interpreter without it only exact answers are taken
      * @param DateInterval $idle after this time without an answer a dialog no longer takes texts of the chat: a "hello"
      *                           next month is not an answer to a forgotten question. Its buttons still work
      * @param int $attempts how many times an event may fail before it is put aside
@@ -67,6 +72,7 @@ final readonly class Engine
         private RouterInterface|null $router = null,
         private UsersInterface|null $users = null,
         ListenerInterface|null $listener = null,
+        private InterpreterInterface|null $interpreter = null,
         private DateInterval $idle = new DateInterval('P1D'),
         private int $attempts = 3,
     ) {
@@ -121,7 +127,7 @@ final readonly class Engine
     public function receive(Incoming $message): Outcome
     {
         try {
-            return $this->storage->atomically($message->chat, fn (): Outcome => $this->handle($message));
+            return $this->understand($message);
         } catch (Throwable $exception) {
             $now = $this->clock->now();
 
@@ -245,7 +251,32 @@ final readonly class Engine
         });
     }
 
-    private function handle(Incoming $message): Outcome
+    /**
+     * The first time without the interpreter: most texts are clear. If one is not, all is rolled back, the interpreter
+     * thinks while nobody waits for it, and the message is handled anew.
+     */
+    private function understand(Incoming $message): Outcome
+    {
+        try {
+            return $this->storage->atomically($message->chat, fn (): Outcome => $this->handle($message, null));
+        } catch (UnclearException $unclear) {
+            $answer = $exception = null;
+
+            try {
+                $answer = $this->interpreter?->understand($unclear->question, $message->text() ?? '');
+            } catch (Throwable $exception) {
+                // a model that is down must not take the bot with it
+            }
+
+            $guess = new Guess($unclear->dialogId, $unclear->number, $answer);
+
+            return $this->storage
+                ->atomically($message->chat, fn (): Outcome => $this->handle($message, $guess))
+                ->withException($exception);
+        }
+    }
+
+    private function handle(Incoming $message, Guess|null $guess): Outcome
     {
         if (!$this->storage->remember($message->chat, $message->eventId, $this->clock->now())) {
             return new Outcome(OutcomeStatus::Duplicate);
@@ -257,7 +288,7 @@ final readonly class Engine
 
         $open = $this->router?->command($message);
 
-        return $open === null ? $this->hear($message) : $this->open($open, $message);
+        return $open === null ? $this->hear($message, $guess) : $this->open($open, $message);
     }
 
     private function open(Open $open, Incoming $message): Outcome
@@ -363,7 +394,7 @@ final readonly class Engine
         return $this->take($dialog, $advance, $state, $message, $option);
     }
 
-    private function hear(Incoming $message): Outcome
+    private function hear(Incoming $message, Guess|null $guess): Outcome
     {
         $question = $message->replyTo === null ? null : $this->storage->findSent($message->chat, $message->replyTo);
         $dialog = $question === null ? null : $this->storage->findDialog($question->dialogId);
@@ -383,14 +414,14 @@ final readonly class Engine
 
             if ($dialog->state !== null) {
                 return $question->number === $dialog->number
-                    ? $this->answer($dialog, $dialog->state, $message)
+                    ? $this->answer($dialog, $dialog->state, $message, $guess)
                     : $this->answerPassed($dialog, $dialog->state, $question, $message, $message->text());
             }
         }
 
         foreach ($this->storage->findActive($message->chat) as $active) {
             if ($active->state !== null && $this->isOf($active, $message) && $this->isRemembered($active, $message)) {
-                return $this->answer($active, $active->state, $message);
+                return $this->answer($active, $active->state, $message, $guess);
             }
         }
 
@@ -439,11 +470,27 @@ final readonly class Engine
         );
     }
 
-    private function answer(DialogRecord $dialog, string $json, Incoming $message): Outcome
+    private function answer(DialogRecord $dialog, string $json, Incoming $message, Guess|null $guess): Outcome
     {
         $state = $this->states->make($json);
-        $advance = $this->machine->receive($state, $message->parts, $this->turn($dialog, $message));
-        $option = Answers::findOption(trim($message->text() ?? ''), $state->step()->message()->options);
+        $text = $message->text() ?? '';
+        $question = $this->interpreter === null
+            ? null
+            : $this->machine->unclearQuestion($state, $message->parts, $text);
+
+        if ($question !== null && $guess === null) {
+            throw new UnclearException($dialog->id, $dialog->number, $question);
+        }
+
+        // while the interpreter was thinking, another question could be asked
+        $understood = $question !== null && $guess->isFor($dialog->id, $dialog->number) === true
+            && $this->machine->isAnswer($state, $guess->answer ?? '') ? $guess->answer : null;
+        $advance = $this->machine->receive(
+            $state,
+            $understood === null ? $message->parts : [new Text($understood)],
+            $this->turn($dialog, $message, $understood),
+        );
+        $option = Answers::findOption(trim($understood ?? $text), $state->step()->message()->options);
 
         return $this->take($dialog, $advance, $state, $message, $option);
     }
@@ -576,7 +623,7 @@ final readonly class Engine
         return $dialog->person === null || $dialog->person === $message->person;
     }
 
-    private function turn(DialogRecord $dialog, Incoming $message): Turn
+    private function turn(DialogRecord $dialog, Incoming $message, string|null $understood = null): Turn
     {
         return new Turn(
             $dialog->id,
@@ -585,6 +632,7 @@ final readonly class Engine
             $this->clock->now(),
             $message,
             $this->userOf($dialog, $message),
+            $understood,
         );
     }
 }

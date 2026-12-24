@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Dialogs\Tests\Unit;
 
+use EugeneErg\Dialogs\Attributes\ExactAnswer;
 use EugeneErg\Dialogs\Attributes\RemindAfter;
 use EugeneErg\Dialogs\Attributes\Result;
 use EugeneErg\Dialogs\Attributes\Scenario;
@@ -101,6 +102,8 @@ final class ScenariosTest extends TestCase
         yield 'a repeat of nothing' => [[RepeatScenario::class], 'at the start there is nothing to repeat'];
 
         yield 'silence cannot be passed' => [[PassScenario::class], 'only a message of a person can be passed'];
+
+        yield 'any text for a consent' => [[ExactScenario::class], 'wants an exact answer, and the scenario takes any text'];
 
         yield 'data that cannot be stored' => [[ServiceScenario::class], 'AskService::$scenarios'];
     }
@@ -446,5 +449,29 @@ final readonly class PassScenario
     public function silence(AskDeaf $step, Silence $silence): Done|Pass
     {
         return $silence->number === 1 ? new Pass() : new Done();
+    }
+}
+
+#[Step('exact')]
+#[ExactAnswer]
+final readonly class AskExactly implements StepInterface
+{
+    public function message(): Message
+    {
+        return Message::text('?');
+    }
+}
+
+#[Scenario('exact')]
+final readonly class ExactScenario
+{
+    public function start(Go $start): AskExactly
+    {
+        return new AskExactly();
+    }
+
+    public function answer(AskExactly $step, string $text): Done
+    {
+        return new Done();
     }
 }

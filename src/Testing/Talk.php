@@ -10,6 +10,7 @@ use DateTimeImmutable;
 use EugeneErg\Dialogs\Channel\Reason;
 use EugeneErg\Dialogs\Chat;
 use EugeneErg\Dialogs\CloseReason;
+use EugeneErg\Dialogs\Contracts\InterpreterInterface;
 use EugeneErg\Dialogs\Contracts\ResultInterface;
 use EugeneErg\Dialogs\Contracts\StepInterface;
 use EugeneErg\Dialogs\Exceptions\UnknownNameException;
@@ -25,6 +26,7 @@ use EugeneErg\Dialogs\Internal\Reminders;
 use EugeneErg\Dialogs\Internal\State;
 use EugeneErg\Dialogs\Internal\States;
 use EugeneErg\Dialogs\Message\Message;
+use EugeneErg\Dialogs\Question;
 use EugeneErg\Dialogs\Scenarios;
 use EugeneErg\Dialogs\Turn;
 use LogicException;
@@ -46,6 +48,8 @@ final class Talk
     private CloseReason|null $reason = null;
 
     private bool $isPassed = false;
+
+    private InterpreterInterface|null $interpreter = null;
 
     /**
      * @var list<Message>
@@ -94,6 +98,36 @@ final class Talk
         return $this->scenarios;
     }
 
+    /**
+     * Understands what is no answer by itself, as Engine does.
+     */
+    public function interpreter(InterpreterInterface $interpreter): self
+    {
+        $this->interpreter = $interpreter;
+
+        return $this;
+    }
+
+    public function isGoing(): bool
+    {
+        return $this->state !== null;
+    }
+
+    /**
+     * What is asked now.
+     *
+     * @return Question|null null when nothing written can be an answer
+     */
+    public function question(): Question|null
+    {
+        return $this->machine->question($this->current());
+    }
+
+    public function stepName(): string
+    {
+        return $this->states->nameOf($this->step());
+    }
+
     public function start(object $start): self
     {
         if ($this->state !== null || $this->reason !== null) {
@@ -140,8 +174,17 @@ final class Talk
     public function send(object ...$parts): self
     {
         $parts = array_values($parts);
+        $state = $this->current();
+        $turn = $this->turn($parts);
+        $text = $turn->message?->text() ?? '';
+        $question = $this->interpreter === null ? null : $this->machine->unclearQuestion($state, $parts, $text);
+        $understood = $question === null ? null : $this->interpreter->understand($question, $text);
 
-        return $this->take($this->machine->receive($this->current(), $parts, $this->turn($parts)));
+        if ($understood === null || !$this->machine->isAnswer($state, $understood)) {
+            return $this->take($this->machine->receive($state, $parts, $turn));
+        }
+
+        return $this->take($this->machine->receive($state, [new Text($understood)], $this->turn($parts, $understood)));
     }
 
     /**
@@ -285,7 +328,7 @@ final class Talk
     /**
      * @param list<object>|null $parts of a message, when it is the person who moves the talk
      */
-    private function turn(array|null $parts = null): Turn
+    private function turn(array|null $parts = null, string|null $understood = null): Turn
     {
         $chat = new Chat('talk', '1');
 
@@ -295,7 +338,7 @@ final class Talk
             '1',
             $this->now,
             $parts,
-        ));
+        ), understood: $understood);
     }
 
     private function take(Advance $advance): self
