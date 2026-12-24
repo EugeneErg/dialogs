@@ -10,6 +10,7 @@ use EugeneErg\Dialogs\Contracts\ParsedInterface;
 use EugeneErg\Dialogs\Input\Choice;
 use EugeneErg\Dialogs\Message\Option;
 
+use function count;
 use function in_array;
 
 use const FILTER_NULL_ON_FAILURE;
@@ -90,6 +91,29 @@ final readonly class Answers
         }
 
         return preg_match('~^[1-9]\\d{0,3}$~', $text) === 1 ? $options[(int) $text - 1] ?? null : null;
+    }
+
+    /**
+     * The one the person has seen, among those of now. Its words could be changed since then, or be said in another
+     * language: for a phrase the value is enough, when it is the only one with such a value.
+     *
+     * @param list<Option> $options not translated
+     * @param list<Option> $translated the same
+     */
+    public static function findSeen(Option $seen, array $options, array $translated): Option|null
+    {
+        foreach ($translated as $option) {
+            if ($option->value === $seen->value && $option->label === $seen->label) {
+                return $option;
+            }
+        }
+
+        $same = array_values(array_filter(
+            $options,
+            static fn (Option $option): bool => $option->value === $seen->value,
+        ));
+
+        return count($same) === 1 && $same[0]->phrase !== null ? $same[0] : null;
     }
 
     private static function read(string $type, string $text): DateTimeImmutable|float|int|string|null

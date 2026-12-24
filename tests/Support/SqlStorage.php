@@ -58,7 +58,7 @@ final readonly class SqlStorage implements ForgetInterface, OutboxStorageInterfa
                 id TEXT PRIMARY KEY, channel TEXT NOT NULL, address TEXT NOT NULL, person TEXT, scenario TEXT NOT NULL,
                 number INTEGER NOT NULL, state TEXT, result TEXT, created_at TEXT NOT NULL, asked_at TEXT NOT NULL,
                 position INTEGER NOT NULL, remind_at TEXT, reminders INTEGER NOT NULL, undelivered INTEGER NOT NULL,
-                user_id TEXT, waiting TEXT
+                user_id TEXT, waiting TEXT, language TEXT
             );
             CREATE INDEX dialogs_to_remind ON dialogs (remind_at);
             CREATE INDEX dialogs_of_chat ON dialogs (channel, address, position);
@@ -165,12 +165,12 @@ final readonly class SqlStorage implements ForgetInterface, OutboxStorageInterfa
                 INSERT INTO dialogs VALUES (
                     :id, :channel, :address, :person, :scenario, :number, :state, :result, :created, :asked,
                     (SELECT COALESCE(MAX(position), 0) + 1 FROM dialogs WHERE channel = :channel AND address = :address),
-                    :remind, :reminders, :undelivered, :user, :waiting
+                    :remind, :reminders, :undelivered, :user, :waiting, :language
                 )
                 ON CONFLICT (id) DO UPDATE SET number = excluded.number, state = excluded.state, result = excluded.result,
                     asked_at = excluded.asked_at, position = excluded.position, remind_at = excluded.remind_at,
                     reminders = excluded.reminders, undelivered = excluded.undelivered, user_id = excluded.user_id,
-                    waiting = excluded.waiting
+                    waiting = excluded.waiting, language = excluded.language
                 SQL,
             [
                 ...$this->chat($dialog->chat),
@@ -187,6 +187,7 @@ final readonly class SqlStorage implements ForgetInterface, OutboxStorageInterfa
                 'undelivered' => $dialog->undelivered,
                 'user' => $dialog->user,
                 'waiting' => $dialog->waiting,
+                'language' => $dialog->language,
             ],
         );
     }
@@ -502,6 +503,7 @@ final readonly class SqlStorage implements ForgetInterface, OutboxStorageInterfa
             (int) $row['undelivered'],
             $row['user_id'] === null ? null : (string) $row['user_id'],
             $row['waiting'] === null ? null : (string) $row['waiting'],
+            $row['language'] === null ? null : (string) $row['language'],
         ), $this->rows($sql, $parameters));
     }
 
