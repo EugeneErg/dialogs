@@ -29,7 +29,7 @@ final readonly class Ordered implements ResultInterface
 {
     public function __construct(public int $order) {}
 
-    public function message(): ?Message
+    public function message(): Message
     {
         return Message::text('Оплачено, готовим!');
     }

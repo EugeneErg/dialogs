@@ -225,7 +225,7 @@ final readonly class Ordered implements ResultInterface
 {
     public function __construct(public int $order) {}
 
-    public function message(): ?Message
+    public function message(): Message
     {
         return Message::text('Оплачено, готовим!');
     }
@@ -234,7 +234,7 @@ final readonly class Ordered implements ResultInterface
 
 - Имя хранится в базе, как у шага. Поля - тех же видов.
 - `message()` - прощальные слова. Ответа на них никто не ждёт, но если он придёт, проект узнает, к какому итогу он относится (раздел 6).
-- `null` - закончить молча.
+- Закончить молча - вернуть `null`, интерфейс это разрешает: `message(): ?Message`.
 
 ### Вложенный сценарий
 
