@@ -1,6 +1,6 @@
 # Диалоги: проектирование
 
-Описание версии 0.3. Из раздела 13 не сделан только последний этап, `dialogs-telegram`. Разбор соперников - в [rivals.md](rivals.md), идеи старого кода - в [ideas.md](ideas.md).
+Описание версии 0.3. Все этапы раздела 13 сделаны, [dialogs-telegram](https://github.com/EugeneErg/dialogs-telegram) - отдельный пакет. На живом Telegram он ещё не проверен. Разбор соперников - в [rivals.md](rivals.md), идеи старого кода - в [ideas.md](ideas.md).
 
 ## 1. Назначение
 
