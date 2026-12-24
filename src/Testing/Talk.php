@@ -7,16 +7,21 @@ namespace EugeneErg\Dialogs\Testing;
 use BackedEnum;
 use DateInterval;
 use DateTimeImmutable;
-use EugeneErg\Dialogs\Attributes\RemindAfter;
+use EugeneErg\Dialogs\Channel\Reason;
 use EugeneErg\Dialogs\Chat;
+use EugeneErg\Dialogs\CloseReason;
 use EugeneErg\Dialogs\Contracts\ResultInterface;
 use EugeneErg\Dialogs\Contracts\StepInterface;
 use EugeneErg\Dialogs\Exceptions\UnknownNameException;
 use EugeneErg\Dialogs\Incoming;
+use EugeneErg\Dialogs\Input\Choice;
 use EugeneErg\Dialogs\Input\Silence;
+use EugeneErg\Dialogs\Input\Stale;
 use EugeneErg\Dialogs\Input\Text;
+use EugeneErg\Dialogs\Input\Undelivered;
 use EugeneErg\Dialogs\Internal\Advance;
 use EugeneErg\Dialogs\Internal\Machine;
+use EugeneErg\Dialogs\Internal\Reminders;
 use EugeneErg\Dialogs\Internal\State;
 use EugeneErg\Dialogs\Internal\States;
 use EugeneErg\Dialogs\Message\Message;
@@ -24,7 +29,6 @@ use EugeneErg\Dialogs\Scenarios;
 use EugeneErg\Dialogs\Turn;
 use LogicException;
 use PHPUnit\Framework\Assert;
-use ReflectionClass;
 
 use function count;
 use function sprintf;
@@ -39,6 +43,8 @@ final class Talk
 
     private string|null $result = null;
 
+    private CloseReason|null $reason = null;
+
     /**
      * @var list<Message>
      */
@@ -46,7 +52,10 @@ final class Talk
 
     private DateTimeImmutable $now;
 
-    private DateTimeImmutable $askedAt;
+    /**
+     * Or asked.
+     */
+    private DateTimeImmutable $remindedAt;
 
     private int $reminders = 0;
 
@@ -58,7 +67,7 @@ final class Talk
     {
         $this->machine = new Machine($scenarios);
         $this->states = new States($scenarios->catalog);
-        $this->now = $this->askedAt = new DateTimeImmutable('2026-01-01 00:00:00 UTC');
+        $this->now = $this->remindedAt = new DateTimeImmutable('2026-01-01 00:00:00 UTC');
     }
 
     /**
@@ -85,7 +94,7 @@ final class Talk
 
     public function start(object $start): self
     {
-        if ($this->state !== null || $this->result !== null) {
+        if ($this->state !== null || $this->reason !== null) {
             throw new LogicException('The talk has started already.');
         }
 
@@ -146,6 +155,31 @@ final class Talk
     }
 
     /**
+     * The person answers a question that has been passed: presses its button or replies to it.
+     *
+     * @param BackedEnum|Choice|string|null $answer a case, a Choice for an Option, a text
+     */
+    public function answerPassed(StepInterface $step, BackedEnum|Choice|string|null $answer): self
+    {
+        $advance = $this->machine->send($this->current(), new Stale($step, $answer), $this->turn([]));
+
+        return $advance === null ? $this : $this->take($advance);
+    }
+
+    /**
+     * The last question has not come to the person.
+     */
+    public function undelivered(Reason $reason = Reason::Blocked): self
+    {
+        $state = $this->current();
+
+        return $this->take(
+            $this->machine->send($state, new Undelivered($reason), $this->turn())
+                ?? $this->machine->close($state, CloseReason::Undelivered, $this->turn()),
+        );
+    }
+
+    /**
      * The person says nothing for this long; the reminders come in their time.
      */
     public function wait(string $interval): self
@@ -154,22 +188,20 @@ final class Talk
 
         while ($this->state !== null) {
             $state = $this->current();
-            $due = $this->nextReminder($state->step());
+            $due = Reminders::next($state->step(), $this->reminders, $this->remindedAt);
 
             if ($due === null || $due > $until) {
                 break;
             }
 
             $this->now = $due;
-            $number = ++$this->reminders;
-            $askedAt = $this->askedAt;
+            $number = $this->reminders + 1;
             $advance = $this->machine->send($state, new Silence($number), $this->turn())
                 ?? throw new LogicException('There is no method for Silence.');
             $this->take($advance);
 
             // the same question asked again does not start the count anew
             if (!$advance->isMoveFrom($state)) {
-                $this->askedAt = $askedAt;
                 $this->reminders = $number;
             }
         }
@@ -202,7 +234,7 @@ final class Talk
 
     public function assertAsked(StepInterface $step): self
     {
-        Assert::assertNull($this->result, 'The talk is over.');
+        Assert::assertNull($this->reason, 'The talk is over.');
         Assert::assertEquals($step, $this->step());
 
         return $this;
@@ -212,6 +244,17 @@ final class Talk
     {
         Assert::assertNotNull($this->result, 'The talk is not over.');
         Assert::assertEquals($result, $this->result());
+
+        return $this;
+    }
+
+    /**
+     * The talk has ended without a result.
+     */
+    public function assertClosed(CloseReason $reason): self
+    {
+        Assert::assertNull($this->result, 'The talk has a result.');
+        Assert::assertSame($reason, $this->reason);
 
         return $this;
     }
@@ -251,7 +294,8 @@ final class Talk
 
         $this->state = $advance->state === null ? null : $this->states->dump($advance->state);
         $this->result = $advance->result === null ? null : $this->states->dumpResult($advance->result);
-        $this->askedAt = $this->now;
+        $this->reason = $advance->reason;
+        $this->remindedAt = $this->now;
         $this->reminders = 0;
 
         return $this;
@@ -260,15 +304,7 @@ final class Talk
     private function current(): State
     {
         return $this->states->make($this->state ?? throw new LogicException(
-            $this->result === null ? 'The talk has not started.' : 'The talk is over.',
+            $this->reason === null ? 'The talk has not started.' : 'The talk is over.',
         ));
-    }
-
-    private function nextReminder(StepInterface $step): DateTimeImmutable|null
-    {
-        $attribute = (new ReflectionClass($step))->getAttributes(RemindAfter::class)[0] ?? null;
-        $interval = $attribute?->newInstance()->intervals[$this->reminders] ?? null;
-
-        return $interval === null ? null : $this->askedAt->add(new DateInterval($interval));
     }
 }

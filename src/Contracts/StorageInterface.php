@@ -55,6 +55,18 @@ interface StorageInterface
      */
     public function saveDialog(DialogRecord $dialog): void;
 
+    /**
+     * Dialogs whose $remindAt has come, the earliest first.
+     *
+     * @return list<string> ids
+     */
+    public function findSilent(DateTimeImmutable $now, int $limit): array;
+
+    /**
+     * Changes only $remindAt. Unlike saveDialog(), the dialog keeps its place in findActive().
+     */
+    public function setReminder(string $dialogId, DateTimeImmutable|null $at): void;
+
     public function findMessage(string $id): MessageRecord|null;
 
     /**

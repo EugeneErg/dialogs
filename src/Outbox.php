@@ -29,11 +29,13 @@ use function count;
 final readonly class Outbox
 {
     /**
+     * @param Engine $engine hears of the questions that have not come
      * @param array<string, ChannelInterface> $channels by the names in Chat
      * @param DateInterval $lease longer than any sending takes; what has failed is sent again after it
      * @param DateInterval $patience after this long a message is given up
      */
     public function __construct(
+        private Engine $engine,
         private OutboxStorageInterface $storage,
         private array $channels,
         private ClockInterface $clock,
@@ -87,6 +89,17 @@ final readonly class Outbox
             if ($result instanceof Later) {
                 $this->storage->postpone($message->id, $this->after($result, $now));
             } elseif ($result instanceof Rejected) {
+                // the scenario first: if we fall between, the message is refused once more, and nothing is lost
+                try {
+                    $this->engine->undelivered($message, $result->reason);
+                } catch (Throwable $exception) {
+                    $exceptions[] = $exception;
+
+                    if ($message->createdAt->add($this->patience) > $now) {
+                        continue;
+                    }
+                }
+
                 $this->storage->finish($message->id, $result->reason, $now);
                 $rejected[] = [$message, $result];
             } elseif ($result === true) {

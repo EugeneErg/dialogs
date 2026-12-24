@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace EugeneErg\Dialogs\Internal;
 
+use EugeneErg\Dialogs\CloseReason;
 use EugeneErg\Dialogs\Contracts\ResultInterface;
 use EugeneErg\Dialogs\Contracts\StepInterface;
 use EugeneErg\Dialogs\Message\Message;
 use LogicException;
 
 /**
- * What an input has led to: a question and the state that waits for its answer, or a result.
+ * What an input has led to: a question and the state that waits for its answer, or the end.
  *
  * @internal
  */
@@ -20,6 +21,7 @@ final readonly class Advance
         public Message|null $message,
         public State|null $state,
         public ResultInterface|null $result = null,
+        public CloseReason|null $reason = null,
     ) {
     }
 

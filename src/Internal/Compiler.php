@@ -16,6 +16,7 @@ use EugeneErg\Dialogs\Contracts\StepInterface;
 use EugeneErg\Dialogs\Contracts\SubdialogInterface;
 use EugeneErg\Dialogs\Exceptions\InvalidScenariosException;
 use EugeneErg\Dialogs\Input\Silence;
+use EugeneErg\Dialogs\Input\Unfinished;
 use EugeneErg\Dialogs\Transition\Back;
 use EugeneErg\Dialogs\Transition\Repeat;
 use EugeneErg\Dialogs\Turn;
@@ -295,7 +296,7 @@ final class Compiler
             $this->problems[] = sprintf('%s: %s may end with %s, and there is no method for it', $blueprint->class, $step, $result);
         }
 
-        foreach (array_diff($inputs, $results) as $input) {
+        foreach (array_diff($inputs, $results, [Unfinished::class]) as $input) {
             $this->problems[] = sprintf('%s: %s never gives %s', $blueprint->class, $step, $input);
         }
     }
