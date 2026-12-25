@@ -37,8 +37,7 @@ use EugeneErg\Dialogs\Tests\Support\FakeChannel;
 use EugeneErg\Dialogs\Tests\Support\MovingClock;
 use EugeneErg\Dialogs\Tests\Support\Pizza\PizzaScenario;
 use EugeneErg\Dialogs\Tests\Support\Pizza\PizzaStart;
-use EugeneErg\Dialogs\Tests\Support\Storages;
-use EugeneErg\Dialogs\Tests\Support\TestStorageInterface;
+use EugeneErg\Dialogs\Tests\Support\SqliteStorage;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -55,7 +54,7 @@ final class LifeTest extends TestCase
 {
     private string $file;
 
-    private TestStorageInterface $storage;
+    private SqliteStorage $storage;
 
     private MovingClock $clock;
 
@@ -78,7 +77,7 @@ final class LifeTest extends TestCase
     protected function setUp(): void
     {
         $this->file = (string) tempnam(sys_get_temp_dir(), 'dialogs');
-        $this->storage = Storages::create($this->file);
+        $this->storage = SqliteStorage::create($this->file);
         $this->clock = new MovingClock();
         $this->channel = new FakeChannel();
         $listener = new class(function (Closed $dialog): void {
@@ -224,7 +223,7 @@ final class LifeTest extends TestCase
 
             if ($child === 0) {
                 try {
-                    $storage = Storages::connect($this->file);
+                    $storage = SqliteStorage::connect($this->file);
                     usleep((int) max(0, ($begin - microtime(true)) * 1_000_000));
                     (new Engine(new Scenarios([PizzaScenario::class]), $storage, $this->clock))->tick();
                 } finally {

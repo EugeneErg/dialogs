@@ -30,12 +30,11 @@ use EugeneErg\Dialogs\Tests\Support\Pizza\OutOfArea;
 use EugeneErg\Dialogs\Tests\Support\Pizza\PizzaScenario;
 use EugeneErg\Dialogs\Tests\Support\Pizza\PizzaStart;
 use EugeneErg\Dialogs\Tests\Support\Pizza\Size;
-use EugeneErg\Dialogs\Tests\Support\Storages;
+use EugeneErg\Dialogs\Tests\Support\SqliteStorage;
 use EugeneErg\Dialogs\Tests\Support\Survey\AskWord;
 use EugeneErg\Dialogs\Tests\Support\Survey\SurveyScenario;
 use EugeneErg\Dialogs\Tests\Support\Survey\SurveyStart;
 use EugeneErg\Dialogs\Tests\Support\Survey\Words;
-use EugeneErg\Dialogs\Tests\Support\TestStorageInterface;
 use EugeneErg\Dialogs\Turn;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
@@ -44,7 +43,7 @@ use PHPUnit\Framework\TestCase;
 use const SIGKILL;
 
 /**
- * The engine over a real database: SQLite, or the one of DIALOGS_DSN.
+ * The engine over a real database, SQLite.
  *
  * @internal
  */
@@ -52,7 +51,7 @@ final class EngineTest extends TestCase
 {
     private string $file;
 
-    private TestStorageInterface $storage;
+    private SqliteStorage $storage;
 
     private MovingClock $clock;
 
@@ -78,7 +77,7 @@ final class EngineTest extends TestCase
     protected function setUp(): void
     {
         $this->file = (string) tempnam(sys_get_temp_dir(), 'dialogs');
-        $this->storage = Storages::create($this->file);
+        $this->storage = SqliteStorage::create($this->file);
         $this->clock = new MovingClock();
         $this->chat = new Chat('telegram', '7');
     }
@@ -370,7 +369,7 @@ final class EngineTest extends TestCase
 
         for ($process = 1; $process <= 4; ++$process) {
             $children[] = $this->fork(function () use ($words, $process, $begin): void {
-                $this->storage = Storages::connect($this->file);
+                $this->storage = SqliteStorage::connect($this->file);
                 usleep((int) max(0, ($begin - microtime(true)) * 1_000_000));
 
                 foreach ($words as $word) {
@@ -407,7 +406,7 @@ final class EngineTest extends TestCase
         $this->press(1);
         $message = $this->message('The Moon');
         $child = $this->fork(function () use ($message): void {
-            $this->storage = Storages::connect($this->file);
+            $this->storage = SqliteStorage::connect($this->file);
             $this->onClosed = static function (): void {
                 posix_kill((int) getmypid(), SIGKILL);
             };

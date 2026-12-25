@@ -32,8 +32,7 @@ use EugeneErg\Dialogs\Tests\Support\Pizza\AskSize;
 use EugeneErg\Dialogs\Tests\Support\Pizza\PizzaScenario;
 use EugeneErg\Dialogs\Tests\Support\Pizza\PizzaStart;
 use EugeneErg\Dialogs\Tests\Support\Pizza\Size;
-use EugeneErg\Dialogs\Tests\Support\Storages;
-use EugeneErg\Dialogs\Tests\Support\TestStorageInterface;
+use EugeneErg\Dialogs\Tests\Support\SqliteStorage;
 use PDO;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -51,7 +50,7 @@ final class PrivacyTest extends TestCase
 {
     private string $file;
 
-    private TestStorageInterface $storage;
+    private SqliteStorage $storage;
 
     private MovingClock $clock;
 
@@ -81,10 +80,10 @@ final class PrivacyTest extends TestCase
     protected function setUp(): void
     {
         $this->file = (string) tempnam(sys_get_temp_dir(), 'dialogs');
-        $this->storage = Storages::create($this->file);
+        $this->storage = SqliteStorage::create($this->file);
         // in the same database, as it must be: a rollback takes the lines back
-        $this->storage->pdo()->exec('DROP TABLE IF EXISTS talk');
-        $this->storage->pdo()->exec('CREATE TABLE talk (id INTEGER PRIMARY KEY, line TEXT NOT NULL)');
+        $this->storage->pdo->exec('DROP TABLE IF EXISTS talk');
+        $this->storage->pdo->exec('CREATE TABLE talk (id INTEGER PRIMARY KEY, line TEXT NOT NULL)');
         $this->clock = new MovingClock();
         $this->interpreter = new FakeInterpreter(static fn (): null => null);
         $this->engine = new Engine(
@@ -233,7 +232,7 @@ final class PrivacyTest extends TestCase
         $this->engine->start($this->chat(), new CardStart(5), 'Ann');
         $this->receive('41111111');
         $this->send();
-        $this->storage->pdo()->exec("UPDATE messages SET name = 'card.gone' WHERE name = 'card.number'");
+        $this->storage->pdo->exec("UPDATE messages SET name = 'card.gone' WHERE name = 'card.number'");
         $this->receive('41111112', replyTo: 'out-card.number');
 
         $this->assertStringNotContainsString('4111111', implode('', $this->talk()));
@@ -314,7 +313,7 @@ final class PrivacyTest extends TestCase
                     $line->chosen !== null => '[' . $line->chosen . ']',
                     default => $line->message->text() ?? '',
                 };
-            $this->storage->pdo()->prepare('INSERT INTO talk VALUES (?, ?)')->execute([++$this->lines, $text]);
+            $this->storage->pdo->prepare('INSERT INTO talk VALUES (?, ?)')->execute([++$this->lines, $text]);
         }) implements JournalInterface {
             /**
              * @param Closure(Heard|Said): void $write
@@ -340,7 +339,7 @@ final class PrivacyTest extends TestCase
      */
     private function talk(): array
     {
-        $rows = $this->storage->pdo()->query('SELECT line FROM talk ORDER BY id');
+        $rows = $this->storage->pdo->query('SELECT line FROM talk ORDER BY id');
         $lines = [];
 
         foreach ($rows === false ? [] : $rows->fetchAll(PDO::FETCH_COLUMN) as $line) {
@@ -371,7 +370,7 @@ final class PrivacyTest extends TestCase
         $text = '';
 
         foreach (['dialogs', 'events', 'invitations', 'messages', 'sent'] as $table) {
-            $rows = $this->storage->pdo()->query('SELECT * FROM ' . $table);
+            $rows = $this->storage->pdo->query('SELECT * FROM ' . $table);
             $text .= json_encode($rows === false ? [] : $rows->fetchAll(), JSON_THROW_ON_ERROR);
         }
 

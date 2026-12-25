@@ -6,8 +6,6 @@ namespace Bench;
 
 require '/work/ours/vendor/autoload.php';
 
-require '/dialogs/tests/Support/TestStorageInterface.php';
-
 require '/dialogs/tests/Support/SqliteStorage.php';
 
 use DateTimeImmutable;
@@ -31,7 +29,6 @@ use EugeneErg\DialogsTelegram\UpdateReader;
 use EugeneErg\TelegramBotApiClient\Domain\Update\Webhook\WebhookSecret;
 use EugeneErg\TelegramBotApiClient\Telegram;
 use Nyholm\Psr7\ServerRequest;
-use PDO;
 use Psr\Clock\ClockInterface;
 
 enum Decision: string implements LabelInterface
@@ -157,12 +154,12 @@ $clock = new class() implements ClockInterface {
 $db = '/work/run/ours.db';
 
 if (($argv[1] ?? '') === 'init') {
-    (new SqliteStorage(new PDO('sqlite:' . $db)))->createTables();
+    SqliteStorage::create($db);
 
     exit;
 }
 
-$storage = new SqliteStorage(new PDO('sqlite:' . $db));
+$storage = SqliteStorage::connect($db);
 $telegram = Telegram::create('123456789:FAKE-token-for-tests_0123456789abcd', baseUrl: 'http://127.0.0.1:8300');
 $engine = new Engine(new Scenarios([Order::class]), $storage, $clock, new Router());
 $outbox = new Outbox($engine, $storage, ['telegram' => new TelegramChannel($telegram->bot(), $clock)], $clock);
@@ -175,7 +172,7 @@ if (($argv[1] ?? '') === 'tick') {
 }
 
 if (($argv[1] ?? '') === 'orders') {
-    foreach ($storage->pdo()->query("SELECT result FROM dialogs WHERE result LIKE '%count%'") as $r) {
+    foreach ($storage->pdo->query("SELECT result FROM dialogs WHERE result LIKE '%count%'") as $r) {
         preg_match('/"count":(\\d+)/', $r[0], $a);
         preg_match('/"city":"([^"]*)"/', $r[0], $b);
         echo "{$a[1]} {$b[1]}\n";
